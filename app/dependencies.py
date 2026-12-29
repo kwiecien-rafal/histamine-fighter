@@ -16,7 +16,6 @@ from app.llm.langchain_factory import build_chat_model
 from app.models.user import User
 from app.services.dish_lookup_service import DishLookupService
 from app.services.ingredient_service import IngredientService
-from app.services.lookup_cache_service import LookupCacheService
 from app.services.meal_review_service import MealReviewService
 from app.services.meal_service import MealService
 from app.services.user_service import UserService
@@ -33,19 +32,8 @@ def get_ingredient_service(
     return IngredientService(session)
 
 
-def get_lookup_cache_service(
-    session: AsyncSession = Depends(get_session),
-    ingredient_service: IngredientService = Depends(get_ingredient_service),
-) -> LookupCacheService:
-    # The ingredient service powers the re-grade that a cached assessment must
-    # pass before it is served.
-    return LookupCacheService(session, ingredient_service)
-
-
-def get_dish_lookup_service(
-    cache: LookupCacheService = Depends(get_lookup_cache_service),
-) -> DishLookupService:
-    return DishLookupService(cache)
+def get_dish_lookup_service() -> DishLookupService:
+    return DishLookupService()
 
 
 def get_meal_service(

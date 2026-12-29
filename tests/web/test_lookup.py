@@ -1,7 +1,7 @@
 """Page tests for the dish lookup: the two ways in, and the version they produce.
 
 The agent is stubbed, so nothing here calls a model; the lookup rules themselves —
-the cache, the verdict, the grounding — are covered against the service and the
+the verdict, the grounding — are covered against the service and the
 agent in their own suites. What is asserted here is the browser's side: the fields each step posts, the assessment the
 result page carries from one step to the next, and what a refusal says out loud.
 """

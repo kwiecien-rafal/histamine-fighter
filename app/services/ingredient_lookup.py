@@ -63,8 +63,8 @@ class LookupResult:
 
 
 # --- grounding: how lookup results become a code-owned safety verdict -------------
-# These live here, not in the dish agent, because the lookup cache re-grades a
-# cached assessment against the live index with the exact same rules.
+# These live here, not in the dish agent, because meal verification grades a list
+# with the exact same rules.
 
 # Dish-level severity, worst last, so caution is a simple max.
 SAFETY_SEVERITY: dict[SafetyLevel, int] = {
@@ -110,9 +110,7 @@ def candidates_safety(candidates: list["LookupCandidate"]) -> SafetyLevel:
     return resolve_levels({compatibility_safety(c.compatibility) for c in candidates})
 
 
-# How many index-grounded swap options a risky ingredient gets. Shared by the
-# dish agent and the lookup cache's grounding fingerprint, which must mirror
-# exactly what the agent's prose could have named.
+# How many index-grounded swap options a risky ingredient gets.
 SUBSTITUTE_LIMIT = 3
 
 

@@ -90,11 +90,6 @@ def normalize_dish_text(value: str, *, max_chars: int) -> str:
     return value.strip()[:max_chars].rstrip()
 
 
-def lookup_source_key(dish: str) -> str:
-    """The canonical key for a dish name, derived server-side."""
-    return normalize_dish_text(dish, max_chars=MAX_DISH_CHARS).casefold()
-
-
 def normalize_ingredients(items: Iterable[tuple[str, str | None]]) -> list[ProposedIngredient]:
     """Trim and cap each ingredient, drop blanks and case-folded duplicates, cap the count."""
     kept: list[ProposedIngredient] = []
@@ -164,11 +159,6 @@ class IngredientProposalResponse(BaseModel):
     )
     ingredients: list[ProposedIngredient]
     model: str = Field(description="Which model proposed the ingredients.")
-    cached: bool = Field(
-        default=False,
-        description="True when served from the lookup cache; usage is then zero "
-        "and `model` names the model that produced the original proposal.",
-    )
     usage: LLMUsage = Field(description="Token usage of the model call behind this response.")
 
 
@@ -435,11 +425,6 @@ class DishAssessmentResponse(BaseModel):
         description="One index reading per confirmed ingredient."
     )
     model: str = Field(description="Which model produced the explanation.")
-    cached: bool = Field(
-        default=False,
-        description="True when served from the lookup cache after the verdict "
-        "re-grounded identically against the live index; usage is then zero.",
-    )
     usage: LLMUsage = Field(description="Token usage of the model call(s) behind this response.")
 
 
@@ -523,7 +508,7 @@ class DishRewriteRequest(BaseModel):
     Deliberately the same shape as :class:`DishAssessmentRequest`: the rewrite is
     always assessed first, so the caller states the dish and what is in it and
     nothing else. An assessment is never accepted from the client — it is
-    recomputed (and cache-served) from these two fields, so a rewrite can never be
+    recomputed from these two fields, so a rewrite can never be
     steered by a verdict the caller made up.
     """
 
@@ -614,10 +599,6 @@ class AdaptedDish(BaseModel):
         description="Why no version exists: the ingredients nothing could replace.",
     )
     model: str = Field(description="Which model wrote the version.")
-    cached: bool = Field(
-        default=False,
-        description="True when served from the rewrite cache after re-grounding identically.",
-    )
     usage: LLMUsage = Field(description="Token usage of the model call(s) behind this response.")
 
 

@@ -33,11 +33,6 @@ class Settings(BaseSettings):
     # Per-IP ceiling on admin credential checks, to blunt brute force.
     auth_rate_limit_per_minute: int = 5
 
-    # How long cached dish-lookup rows stay valid. Deliberately long: a cached
-    # assessment is re-graded against the live index before it is served, so
-    # the TTL is garbage collection, not correctness.
-    lookup_cache_ttl_days: int = 90
-
     # Database connection. Default points at the Postgres in docker-compose.
     database_url: str = "postgresql+asyncpg://histamine:histamine@localhost:5432/histamine"
 

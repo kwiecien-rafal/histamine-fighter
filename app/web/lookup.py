@@ -9,8 +9,8 @@ is never one the index would refuse. The editor comes after the answer, not in
 front of it, so the person still has the last word without waiting for a list they
 did not ask to review.
 
-The lookup caches live in ``DishLookupService``; these routes turn a form into that
-call and its refusal into page copy.
+The order of the steps lives in ``DishLookupService``; these routes turn a form into
+that call and its refusal into page copy.
 
 Nothing is kept server-side between steps. Everything a result page can still do —
 write a recipe, fetch alternatives — needs the assessment it came from, so the page
@@ -102,8 +102,8 @@ class LookupState(BaseModel):
 
     result: DishAssessmentResponse
     # The list the verdict was computed from, categories included. Carried because
-    # a re-check re-grounds it, and a category dropped here would miss the
-    # assessment cache and pay for a second reading of the same dish.
+    # a re-check re-grounds it, and the index falls back to the category for an
+    # ingredient it has no entry for.
     confirmed: list[ConfirmedIngredient]
     adapted: AdaptedDish
     recipe: RecipeGeneration | None = None
@@ -145,9 +145,8 @@ class ModelCall(NamedTuple):
     """One page's model provenance and token cost, for the browser's usage tally.
 
     Rendered into the page the calls produced; the script adds it to the running
-    total kept in the visitor's own browser. A page whose every step came from the
-    cache made no call, so it is reported as none at all rather than as a call that
-    cost nothing.
+    total kept in the visitor's own browser. A page that made no call is reported as
+    none at all rather than as a call that cost nothing.
     """
 
     step: str
@@ -250,8 +249,8 @@ async def adapt_result(
     try:
         agent = _lookup_agent(request, ingredients, meals)
         assessment, adapted = await lookup.adapt(payload, agent=agent)
-        # The assessment comes back from the same cache row the page was built
-        # from; taking the fresh one keeps the two halves of the page in step.
+        # The rewrite was made from this new assessment, which may differ from the
+        # one on the page; taking both keeps the two halves of the page in step.
         current.result = assessment
         current.adapted = adapted
     except _STEP_FAILURES as exc:
@@ -364,11 +363,8 @@ def _alternatives_request(
     )
 
 
-def _rewrite_call(*parts: LLMUsage, model: str) -> ModelCall | None:
-    """One usage line for a page several calls produced, or none when all were cached."""
-    steps = [entry for part in parts for entry in part.steps]
-    if not steps:
-        return None
+def _rewrite_call(*parts: LLMUsage, model: str) -> ModelCall:
+    """One usage line for a page several calls produced."""
     return ModelCall(
         "safe",
         model,
@@ -377,7 +373,7 @@ def _rewrite_call(*parts: LLMUsage, model: str) -> ModelCall | None:
             input_tokens=sum(part.input_tokens for part in parts),
             output_tokens=sum(part.output_tokens for part in parts),
             total_tokens=sum(part.total_tokens for part in parts),
-            steps=steps,
+            steps=[entry for part in parts for entry in part.steps],
         ),
     )
 

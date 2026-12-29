@@ -1,12 +1,9 @@
-"""Tests for the dish-lookup orchestration: caching and the cache-write gate.
+"""Tests for the dish-lookup orchestration.
 
-The agent and the cache are both stubbed, so no database and no LLM: what is asserted
-is the order of the steps, which is a cost contract.
+The agents are stubbed, so no database and no LLM: what is asserted is the order of the
+steps and what each one is handed.
 """
 
-import pytest
-
-from app.config import settings
 from app.enums import (
     AdaptationAction,
     AlternativeGoal,
@@ -25,13 +22,10 @@ from app.schemas.meal import (
     DishAlternative,
     DishAlternativesRequest,
     DishAlternativesResponse,
-    DishAssessmentRequest,
     DishAssessmentResponse,
-    DishLookupRequest,
     DishRewriteRequest,
     IngredientAssessment,
     IngredientChange,
-    IngredientProposalResponse,
     LookupRecipeRequest,
     ProposedIngredient,
     RecipeGeneration,
@@ -43,16 +37,10 @@ from app.services.dish_lookup_service import DishLookupService
 class _StubAgent:
     """Stands in for DishLookupAgent, echoing inputs back in canned responses."""
 
-    async def propose(self, dish: str) -> IngredientProposalResponse:
-        return IngredientProposalResponse(
-            dish=dish,
-            ingredients=[
-                ProposedIngredient(name="tomato", category="vegetable"),
-                ProposedIngredient(name="parmesan", category="aged hard cheese"),
-            ],
-            model="stub/model",
-            usage=LLMUsage(),
-        )
+    def __init__(self) -> None:
+        self.assessment: DishAssessmentResponse | None = None
+        self.adapted_from: DishAssessmentResponse | None = None
+        self.adapted: AdaptedDish | None = None
 
     async def assess(
         self, dish: str, ingredients: list[ConfirmedIngredient]
@@ -68,7 +56,7 @@ class _StubAgent:
                 )
             return IngredientAssessment(name=item.name, safety=SafetyLevel.SAFE, found=False)
 
-        return DishAssessmentResponse(
+        self.assessment = DishAssessmentResponse(
             dish=dish,
             explanation="Tomato is recorded as incompatible.",
             adaptations=[
@@ -87,6 +75,7 @@ class _StubAgent:
             model="stub/model",
             usage=LLMUsage(),
         )
+        return self.assessment
 
     async def adapt(
         self,
@@ -94,7 +83,8 @@ class _StubAgent:
         ingredients: list[ConfirmedIngredient],
         assessment: DishAssessmentResponse,
     ) -> AdaptedDish:
-        return AdaptedDish(
+        self.adapted_from = assessment
+        self.adapted = AdaptedDish(
             dish=assessment.dish,
             name="Courgette Pasta",
             outcome=RewriteOutcome.ADAPTED,
@@ -109,6 +99,7 @@ class _StubAgent:
             model="stub/model",
             usage=LLMUsage(),
         )
+        return self.adapted
 
     async def alternatives(
         self,
@@ -126,185 +117,24 @@ class _StubAgent:
         )
 
 
-class _MissLookupCache:
-    """A transparent cache: every read misses, every write is dropped.
-
-    Keeps these tests database-free; the real cache behaviour is covered in
-    test_lookup_cache_service.
-    """
-
-    async def get_proposal(self, dish: str) -> None:
-        return None
-
-    async def store_proposal(self, response: object) -> None:
-        return None
-
-    async def get_assessment(self, dish: str, ingredients: object) -> None:
-        return None
-
-    async def store_assessment(self, dish: str, ingredients: object, response: object) -> None:
-        return None
-
-    async def get_rewrite(self, dish: str, ingredients: object) -> None:
-        return None
-
-    async def store_rewrite(self, dish: str, ingredients: object, response: object) -> None:
-        return None
-
-
-class _RecordingCache(_MissLookupCache):
-    """A miss cache that remembers which store methods the service invoked."""
-
-    def __init__(self) -> None:
-        self.stored: list[str] = []
-
-    async def store_proposal(self, response: object) -> None:
-        self.stored.append("proposal")
-
-    async def store_assessment(self, dish: str, ingredients: object, response: object) -> None:
-        self.stored.append("assessment")
-
-    async def store_rewrite(self, dish: str, ingredients: object, response: object) -> None:
-        self.stored.append("rewrite")
-
-
-def _service(cache: _MissLookupCache | None = None) -> DishLookupService:
-    """The service over a stub cache, which misses everything by default."""
-    return DishLookupService(cache or _MissLookupCache())  # type: ignore[arg-type]
-
-
 PASTA = [ConfirmedIngredient(name="tomato")]
 
 
-def _assessment_hit() -> DishAssessmentResponse:
-    """An assessment an earlier request left in the cache."""
-    return DishAssessmentResponse(
-        dish="pasta",
-        verdict=SafetyLevel.AVOID,
-        explanation="Tomato is recorded as incompatible.",
-        adaptations=[],
-        advisories=[],
-        integrity=DishIntegrity.PRESERVED,
-        ingredients=[IngredientAssessment(name="tomato", safety=SafetyLevel.AVOID, found=True)],
-        model="earlier/model",
-        cached=True,
-        usage=LLMUsage(),
-    )
-
-
-async def test_propose_serves_a_cache_hit() -> None:
-    hit = IngredientProposalResponse(
-        dish="pasta",
-        ingredients=[ProposedIngredient(name="beef", category="fresh meat")],
-        model="earlier/model",
-        cached=True,
-        usage=LLMUsage(),
-    )
-
-    class _HitCache(_MissLookupCache):
-        async def get_proposal(self, dish: str) -> IngredientProposalResponse:  # type: ignore[override]
-            return hit
-
-    response = await _service(_HitCache()).propose(
-        DishLookupRequest(dish="pasta"),
-        agent=_StubAgent(),  # type: ignore[arg-type]
-    )
-
-    assert response is hit
-
-
-async def test_assess_serves_a_cache_hit() -> None:
-    hit = _assessment_hit()
-
-    class _HitCache(_MissLookupCache):
-        async def get_assessment(  # type: ignore[override]
-            self, dish: str, ingredients: object
-        ) -> DishAssessmentResponse:
-            return hit
-
-    response = await _service(_HitCache()).assess(
-        DishAssessmentRequest(dish="pasta", ingredients=PASTA),
-        agent=_StubAgent(),  # type: ignore[arg-type]
-    )
-
-    assert response is hit
-
-
-@pytest.mark.parametrize(
-    ("public", "trusted"),
-    [
-        (True, False),  # BYO must not write shared state on a public deployment
-        (False, True),  # self-hosted: one trust domain
-    ],
-)
-async def test_cache_writes_are_gated_to_trusted_models(
-    monkeypatch: pytest.MonkeyPatch, public: bool, trusted: bool
-) -> None:
-    # The gate matters most for the rewrite: a cached one is a dish every later
-    # visitor is told to cook.
-    monkeypatch.setattr(settings, "public_deployment", public)
-    cache = _RecordingCache()
-    service = _service(cache)
+async def test_adapt_rewrites_from_the_assessment_it_returns() -> None:
     agent = _StubAgent()
 
-    await service.propose(
-        DishLookupRequest(dish="pasta"),
-        agent=agent,  # type: ignore[arg-type]
-    )
-    await service.adapt(
+    assessment, adapted = await DishLookupService().adapt(
         DishRewriteRequest(dish="pasta", ingredients=PASTA),
         agent=agent,  # type: ignore[arg-type]
     )
 
-    assert cache.stored == (["proposal", "assessment", "rewrite"] if trusted else [])
-
-
-async def test_a_cached_assessment_still_gets_a_fresh_rewrite() -> None:
-    class _AssessmentOnlyCache(_MissLookupCache):
-        async def get_assessment(  # type: ignore[override]
-            self, dish: str, ingredients: object
-        ) -> DishAssessmentResponse:
-            return _assessment_hit()
-
-    assessment, adapted = await _service(_AssessmentOnlyCache()).adapt(
-        DishRewriteRequest(dish="pasta", ingredients=PASTA),
-        agent=_StubAgent(),  # type: ignore[arg-type]
-    )
-
-    assert assessment.model == "earlier/model"
-    assert adapted.name == "Courgette Pasta"
-
-
-async def test_a_cached_rewrite_still_runs_its_missing_assessment() -> None:
-    hit = AdaptedDish(
-        dish="pasta",
-        name="Courgette Pasta",
-        outcome=RewriteOutcome.ADAPTED,
-        explanation="From an earlier run.",
-        ingredients=[ProposedIngredient(name="courgette")],
-        verdict=SafetyLevel.SAFE,
-        model="earlier/model",
-        cached=True,
-        usage=LLMUsage(),
-    )
-
-    class _RewriteOnlyCache(_MissLookupCache):
-        async def get_rewrite(  # type: ignore[override]
-            self, dish: str, ingredients: object
-        ) -> AdaptedDish:
-            return hit
-
-    assessment, adapted = await _service(_RewriteOnlyCache()).adapt(
-        DishRewriteRequest(dish="pasta", ingredients=PASTA),
-        agent=_StubAgent(),  # type: ignore[arg-type]
-    )
-
-    assert adapted is hit
-    assert assessment.model == "stub/model"
+    assert assessment is agent.assessment
+    assert agent.adapted_from is assessment
+    assert adapted is agent.adapted
 
 
 async def test_alternatives_answer_the_goal_asked_for() -> None:
-    response = await _service().alternatives(
+    response = await DishLookupService().alternatives(
         DishAlternativesRequest(
             dish="pasta", goal=AlternativeGoal.SAME_STYLE, avoid_ingredients=["tomato"]
         ),
@@ -341,7 +171,7 @@ class _StubRecipeAgent:
 async def test_a_recipe_carries_the_advisories() -> None:
     agent = _StubRecipeAgent()
 
-    response = await _service().recipe(
+    response = await DishLookupService().recipe(
         LookupRecipeRequest(
             dish="courgette pasta",
             description="Light and herby.",
