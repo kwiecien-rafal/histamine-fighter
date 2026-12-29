@@ -8,7 +8,6 @@ Copyright (c) 2026 Rafał Kwiecień
 | File                       | Description                                                  |
 | -------------------------- | ------------------------------------------------------------ |
 | `weapon-check-a-dish.png`  | Hand-drawn sword-and-shield button art for the dish lookup   |
-| `weapon-daily-board.png`   | Hand-drawn sword-and-shield button art for the daily board   |
 | `weapon-knowledge-hub.png` | Hand-drawn sword-and-shield button art for the knowledge hub |
 
 You may share and adapt them, including commercially, provided you give

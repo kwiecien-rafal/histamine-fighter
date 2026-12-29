@@ -38,6 +38,9 @@ log = structlog.get_logger(__name__)
 # forever.
 _REQUEST_TIMEOUT_SECONDS = 120.0
 
+# A safety classifier must not vary from run to run on default sampling.
+_TEMPERATURE = 0.0
+
 
 @dataclass(frozen=True, slots=True)
 class ChatModel:
@@ -47,16 +50,14 @@ class ChatModel:
     model_name: str
 
 
-def build_chat_model(
-    cfg: LLMRequestConfig, *, temperature: float = 0.0, allow_server_key: bool = True
-) -> ChatModel:
+def build_chat_model(cfg: LLMRequestConfig, *, allow_server_key: bool = True) -> ChatModel:
     """Resolve a tool-capable chat model for a request, with its badge name."""
     resolved = resolve_llm_config(cfg, allow_server_key=allow_server_key)
     log.debug("llm.chat_model", provider=resolved.provider.value, model=resolved.model)
-    return ChatModel(model=_construct(resolved, temperature), model_name=resolved.model_name)
+    return ChatModel(model=_construct(resolved), model_name=resolved.model_name)
 
 
-def _construct(resolved: ResolvedLLMConfig, temperature: float) -> BaseChatModel:
+def _construct(resolved: ResolvedLLMConfig) -> BaseChatModel:
     match resolved.provider:
         case Provider.OLLAMA:
             # ChatOllama has no top-level timeout; it passes client_kwargs to the
@@ -64,14 +65,14 @@ def _construct(resolved: ResolvedLLMConfig, temperature: float) -> BaseChatModel
             return ChatOllama(
                 model=resolved.model,
                 base_url=resolved.base_url or settings.ollama_base_url,
-                temperature=temperature,
+                temperature=_TEMPERATURE,
                 client_kwargs={"timeout": _REQUEST_TIMEOUT_SECONDS},
             )
         case Provider.OPENAI:
             return ChatOpenAI(
                 model=resolved.model,
                 api_key=SecretStr(resolved.require_key()),
-                temperature=temperature,
+                temperature=_TEMPERATURE,
                 timeout=_REQUEST_TIMEOUT_SECONDS,
             )
         case Provider.OPENROUTER:
@@ -79,7 +80,7 @@ def _construct(resolved: ResolvedLLMConfig, temperature: float) -> BaseChatModel
                 model=resolved.model,
                 api_key=SecretStr(resolved.require_key()),
                 base_url=OPENROUTER_BASE_URL,
-                temperature=temperature,
+                temperature=_TEMPERATURE,
                 timeout=_REQUEST_TIMEOUT_SECONDS,
             )
         case Provider.ANTHROPIC:
@@ -89,7 +90,7 @@ def _construct(resolved: ResolvedLLMConfig, temperature: float) -> BaseChatModel
             return ChatAnthropic(
                 model_name=resolved.model,
                 api_key=SecretStr(resolved.require_key()),
-                temperature=temperature,
+                temperature=_TEMPERATURE,
                 timeout=_REQUEST_TIMEOUT_SECONDS,
                 stop=None,
             )
@@ -97,7 +98,7 @@ def _construct(resolved: ResolvedLLMConfig, temperature: float) -> BaseChatModel
             return ChatGoogleGenerativeAI(
                 model=resolved.model,
                 google_api_key=SecretStr(resolved.require_key()),
-                temperature=temperature,
+                temperature=_TEMPERATURE,
                 timeout=_REQUEST_TIMEOUT_SECONDS,
             )
         case _:  # pragma: no cover - exhaustive over Provider

@@ -3,12 +3,13 @@
 These run against the test database (the conftest ``client``/``authenticated_client``
 share the rolled-back session), so they cover the real cookie flow end to end: login
 sets an httpOnly cookie, the gate re-reads the user, and require_admin enforces the
-role. ``/admin/compose/curated`` stands in as a representative require_admin route.
+role. No shipped route uses require_admin, so the gate tests mount one of their own.
 """
 
 from uuid import uuid4
 
 import pytest
+from fastapi import Depends, FastAPI
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
@@ -16,9 +17,21 @@ from structlog.testing import capture_logs
 from app.config import settings
 from app.core.ratelimit import limiter
 from app.core.security import create_access_token, hash_password
+from app.dependencies import require_admin
 from app.enums import Role
 from app.models.user import User
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
+
+GATED_PATH = "/admin/gated"
+
+
+@pytest.fixture(autouse=True)
+def _gated_route(test_app: FastAPI) -> None:
+    """Mount a route behind require_admin on the app under test."""
+
+    @test_app.post(GATED_PATH, dependencies=[Depends(require_admin)])
+    async def gated() -> None:
+        """Answer only a caller the gate let through."""
 
 
 def _cookie_header(token: str) -> dict[str, str]:
@@ -135,32 +148,26 @@ async def test_login_is_rate_limited(
 
 
 async def test_protected_route_without_a_cookie_is_401(client: AsyncClient) -> None:
-    resp = await client.post("/admin/compose/curated", json={"meal_type": "lunch"})
+    resp = await client.post(GATED_PATH)
     assert resp.status_code == 401
 
 
 async def test_a_garbage_cookie_is_401(client: AsyncClient) -> None:
-    resp = await client.post(
-        "/admin/compose/curated", json={"meal_type": "lunch"}, headers=_cookie_header("not.a.jwt")
-    )
+    resp = await client.post(GATED_PATH, headers=_cookie_header("not.a.jwt"))
     assert resp.status_code == 401
 
 
 async def test_a_token_for_a_missing_user_is_401(client: AsyncClient) -> None:
     # Well-signed, but its subject (a random id) has no account.
     token = create_access_token(str(uuid4()), token_version=1)
-    resp = await client.post(
-        "/admin/compose/curated", json={"meal_type": "lunch"}, headers=_cookie_header(token)
-    )
+    resp = await client.post(GATED_PATH, headers=_cookie_header(token))
     assert resp.status_code == 401
 
 
 async def test_a_token_with_a_stale_version_is_401(client: AsyncClient, admin_user: User) -> None:
     # A token minted under an earlier password (lower version) is revoked by a reset.
     token = create_access_token(str(admin_user.id), token_version=0)
-    resp = await client.post(
-        "/admin/compose/curated", json={"meal_type": "lunch"}, headers=_cookie_header(token)
-    )
+    resp = await client.post(GATED_PATH, headers=_cookie_header(token))
     assert resp.status_code == 401
 
 
@@ -177,9 +184,7 @@ async def test_an_inactive_user_is_rejected(client: AsyncClient, session: AsyncS
     await session.flush()
     token = create_access_token(str(user.id), token_version=user.token_version)
 
-    resp = await client.post(
-        "/admin/compose/curated", json={"meal_type": "lunch"}, headers=_cookie_header(token)
-    )
+    resp = await client.post(GATED_PATH, headers=_cookie_header(token))
     assert resp.status_code == 401
 
 
@@ -204,9 +209,7 @@ async def test_a_non_admin_user_is_forbidden_from_admin_routes(
     )
     assert login.status_code == 303
 
-    assert (
-        await client.post("/admin/compose/curated", json={"meal_type": "lunch"})
-    ).status_code == 403
+    assert (await client.post(GATED_PATH)).status_code == 403
 
 
 # --- CSRF Origin check ------------------------------------------------------------

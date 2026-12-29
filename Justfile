@@ -53,11 +53,7 @@ logs service="":
 admin email:
     uv run python -m app.scripts.create_admin --email {{email}}
 
-# generate the daily meal board (needs a tool-calling model configured)
-daily:
-    uv run python -m app.scripts.generate_daily_meals
-
-# author a new migration from model changes: just migration "add reveal_at to daily"
+# author a new migration from model changes: just migration "add servings to curated_meals"
 migration message:
     uv run alembic revision --autogenerate -m "{{message}}"
 

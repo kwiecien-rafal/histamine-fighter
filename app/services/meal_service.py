@@ -28,12 +28,9 @@ from app.models.curated_meal import meal_embedding_text
 from app.schemas.admin import AdminMealCreate, AdminMealUpdate
 from app.schemas.meal import (
     CautionedIngredient,
-    ComposedMeal,
     ProposedIngredient,
     PublicMealCard,
     PublicMealDetail,
-    TraceEvent,
-    public_trace,
 )
 from app.services.ingredient_service import IngredientService
 from app.services.meal_edit import (
@@ -44,12 +41,6 @@ from app.services.meal_edit import (
 )
 
 log = structlog.get_logger(__name__)
-
-# The ``model`` value a hand-authored meal carries in place of a producing model, so a
-# manual meal tells itself apart from a composed one without an extra discriminator column
-# (which would mean a migration this rework deliberately avoids). The templates read this
-# constant to render it as "Curated by admin"; an empty trace alongside it means no replay.
-MANUAL_MODEL = "manual"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +78,7 @@ class _ExcludeTerms:
 
 
 class MealService:
-    """Reads the approved meal pool by similarity, and stores composed pending meals.
+    """Reads the approved meal pool by similarity, and stores hand-written pending meals.
 
     Never commits.
     """
@@ -239,31 +230,6 @@ class MealService:
         )
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
-    async def store_pending(self, meal: ComposedMeal) -> CuratedMeal:
-        """Shape a composed meal into a pending curated row and add it to the session."""
-        vector = (
-            await self._embedder.embed_documents(
-                [meal_embedding_text(meal.name, meal.description, meal.tags)]
-            )
-        )[0]
-        row = CuratedMeal(
-            name=meal.name,
-            meal_type=meal.meal_type,
-            description=meal.description,
-            ingredients=[ingredient.model_dump() for ingredient in meal.ingredients],
-            recipe=meal.recipe,
-            tags=meal.tags,
-            unverified_ingredients=meal.unverified_ingredients,
-            cautioned_ingredients=[item.model_dump() for item in meal.cautioned_ingredients],
-            model=meal.model,
-            usage=meal.usage.model_dump(),
-            reasoning_trace=[event.model_dump() for event in meal.reasoning_trace],
-            approval_status=ApprovalStatus.PENDING,
-            embedding=vector,
-        )
-        self._session.add(row)
-        return row
-
     async def store_manual(
         self,
         fields: AdminMealCreate,
@@ -272,7 +238,7 @@ class MealService:
         cautioned: list[CautionedIngredient],
         actor: str,
     ) -> CuratedMeal:
-        """Build a hand-written meal as a pending curated row, no composer involved."""
+        """Build a hand-written meal as a pending curated row."""
         vector = (
             await self._embedder.embed_documents(
                 [meal_embedding_text(fields.name, fields.description, fields.tags)]
@@ -287,9 +253,6 @@ class MealService:
             tags=fields.tags,
             unverified_ingredients=unverified,
             cautioned_ingredients=[item.model_dump() for item in cautioned],
-            model=MANUAL_MODEL,
-            usage=None,
-            reasoning_trace=[],
             approval_status=ApprovalStatus.PENDING,
             embedding=vector,
         )
@@ -388,25 +351,22 @@ class MealService:
 
 
 def public_card(row: CuratedMeal) -> PublicMealCard:
-    """Shape an approved row into its lean browse-list card (no recipe or trace shipped)."""
+    """Shape an approved row into its lean browse-list card (no recipe shipped)."""
     return PublicMealCard(
         id=row.id,
         meal_type=row.meal_type,
-        model=row.model,
         name=row.name,
         description=row.description,
         tags=list(row.tags),
         has_recipe=bool(row.recipe),
-        has_trace=bool(_public_events(row)),
     )
 
 
 def public_detail(row: CuratedMeal) -> PublicMealDetail:
-    """Shape an approved row into its full public detail, trace filtered."""
+    """Shape an approved row into its full public detail."""
     return PublicMealDetail(
         id=row.id,
         meal_type=row.meal_type,
-        model=row.model,
         name=row.name,
         description=row.description,
         ingredients=[ProposedIngredient.model_validate(item) for item in row.ingredients],
@@ -415,10 +375,4 @@ def public_detail(row: CuratedMeal) -> PublicMealDetail:
         cautioned_ingredients=[
             CautionedIngredient.model_validate(item) for item in row.cautioned_ingredients
         ],
-        trace=_public_events(row),
     )
-
-
-def _public_events(row: CuratedMeal) -> list[TraceEvent]:
-    """The row's reasoning trace, validated and filtered to the steps a visitor may see."""
-    return public_trace([TraceEvent.model_validate(event) for event in row.reasoning_trace])

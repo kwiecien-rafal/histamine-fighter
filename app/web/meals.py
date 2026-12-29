@@ -1,11 +1,9 @@
-"""The public meal pages: the daily board, the curated browse, and one meal in full.
+"""The public meal pages: the curated browse, and one meal in full.
 
-A signed-in visitor can save a meal straight from the board or a meal's page, so
-these reads also ask which of the meals on screen are already on that visitor's
-shelf — one query per page, not one per card.
+A signed-in visitor can save a meal straight from its page, so that read also asks
+whether the meal is already on the visitor's shelf.
 """
 
-from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -14,13 +12,11 @@ from fastapi.responses import HTMLResponse
 
 from app.dependencies import (
     get_current_user_optional,
-    get_daily_service,
     get_meal_service,
     get_saved_meal_service,
 )
 from app.enums import MealType, SaveSource
 from app.models.user import User
-from app.services.daily_service import DailyService
 from app.services.meal_service import MealService, public_card, public_detail
 from app.services.saved_meal_service import SavedMealService
 from app.web.deps import current_path, templates
@@ -29,46 +25,6 @@ router = APIRouter()
 
 # One screen of browse cards; the pager walks the approved pool in these steps.
 BROWSE_PAGE_SIZE = 24
-
-
-@router.get("/daily", response_class=HTMLResponse, name="web.daily")
-async def daily_board(
-    request: Request,
-    on: date | None = Query(default=None, description="A past day within the history window."),
-    service: DailyService = Depends(get_daily_service),
-    saves: SavedMealService = Depends(get_saved_meal_service),
-    user: User | None = Depends(get_current_user_optional),
-) -> HTMLResponse:
-    """Today's board, or a past day's, with links to step through the history window."""
-    now = datetime.now(UTC)
-    today = now.date()
-    earliest = service.earliest_readable_date(today)
-    viewing = on or today
-    if not earliest <= viewing <= today:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="No board is available for that date."
-        )
-
-    board = await service.board_for(viewing, now=now)
-    saved = (
-        await saves.saves_for_sources(
-            user.id, SaveSource.DAILY, [str(meal.id) for meal in board.meals]
-        )
-        if user is not None and board.status == "revealed"
-        else {}
-    )
-    return templates.TemplateResponse(
-        request,
-        "daily.html",
-        {
-            "board": board,
-            "is_today": viewing == today,
-            "saved": saved,
-            "back_url": current_path(request),
-            "previous_url": _board_url(viewing - timedelta(days=1)) if viewing > earliest else None,
-            "next_url": _board_url(viewing + timedelta(days=1)) if viewing < today else None,
-        },
-    )
 
 
 @router.get("/meals", response_class=HTMLResponse, name="web.meals")
@@ -130,11 +86,6 @@ async def meal_detail(
             "back_url": current_path(request),
         },
     )
-
-
-def _board_url(on: date) -> str:
-    """A daily-board link for one day."""
-    return f"/daily?on={on}"
 
 
 def _browse_url(meal_type: MealType | None, offset: int) -> str:

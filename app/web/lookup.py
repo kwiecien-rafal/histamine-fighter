@@ -37,7 +37,6 @@ from app.dependencies import (
     build_dish_lookup_agent,
     build_recipe_agent,
     get_current_user_optional,
-    get_daily_service,
     get_dish_lookup_service,
     get_ingredient_service,
     get_meal_service,
@@ -66,7 +65,6 @@ from app.schemas.meal import (
 )
 from app.schemas.saved import SaveFromLookup
 from app.schemas.usage import LLMUsage
-from app.services.daily_service import DailyService
 from app.services.dish_lookup_service import DishLookupService
 from app.services.ingredient_service import IngredientService
 from app.services.meal_service import MealService
@@ -377,7 +375,6 @@ async def save_result(
     user: User = Depends(require_user),
     service: SavedMealService = Depends(get_saved_meal_service),
     meals: MealService = Depends(get_meal_service),
-    daily: DailyService = Depends(get_daily_service),
 ) -> Response:
     """Put the dish on the page onto the visitor's shelf, then open their copy of it."""
     current = _read_state(state)
@@ -399,7 +396,7 @@ async def save_result(
         }
     )
     try:
-        saved, _ = await service.save(user.id, payload, meals=meals, daily=daily)
+        saved, _ = await service.save(user.id, payload, meals=meals)
     except SaveLimitReached as exc:
         # The per-user cap is the only refusal a save from here can hit.
         return _safe_page(request, current, error=str(exc))

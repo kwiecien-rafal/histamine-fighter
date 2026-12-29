@@ -1,6 +1,6 @@
 """The signed-in visitor's shelf: saved meals, one saved copy, and its edits.
 
-The per-user cap, the approval and reveal gates, and the shared-tier charge live in
+The per-user cap, the approval gate, and the shared-tier charge live in
 ``SavedMealService``. These routes turn a form into that call and its refusal into
 page copy.
 
@@ -19,7 +19,6 @@ from slowapi.errors import RateLimitExceeded
 
 from app.dependencies import (
     build_recipe_agent,
-    get_daily_service,
     get_ingredient_service,
     get_meal_service,
     get_request_llm_config,
@@ -31,7 +30,6 @@ from app.llm.request import RequestLLM
 from app.models import SavedMeal
 from app.models.user import User
 from app.schemas.saved import SaveByReference, SavedMealDetail, SavedMealUpdate
-from app.services.daily_service import DailyService
 from app.services.ingredient_service import IngredientService
 from app.services.meal_service import MealService
 from app.services.quota_service import QuotaExceededError
@@ -82,21 +80,19 @@ async def shelf(
 @router.post("/meals", name="web.profile_save")
 async def save_meal(
     request: Request,
-    source: Literal[SaveSource.CURATED, SaveSource.DAILY] = Form(),
+    source: Literal[SaveSource.CURATED] = Form(),
     source_id: UUID = Form(),
     back_url: str = Form(default="/"),
     user: User = Depends(require_user),
     service: SavedMealService = Depends(get_saved_meal_service),
     meal_service: MealService = Depends(get_meal_service),
-    daily_service: DailyService = Depends(get_daily_service),
 ) -> Response:
-    """Save a curated meal or a revealed daily slot, then return where it was saved from."""
+    """Save a curated meal, then return where it was saved from."""
     try:
         await service.save(
             user.id,
             SaveByReference(source=source, source_id=source_id),
             meals=meal_service,
-            daily=daily_service,
         )
     except SaveLimitReached as exc:
         # The only refusal a save from a public page can hit is the per-user cap,

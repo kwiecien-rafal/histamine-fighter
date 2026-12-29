@@ -20,11 +20,8 @@ from app.llm.langchain_factory import build_chat_model
 from app.llm.request import RequestLLM
 from app.models.user import User
 from app.services.auth_service import AuthService
-from app.services.composer_streamer import ComposerStreamer
-from app.services.daily_service import DailyService
 from app.services.dish_lookup_service import DishLookupService
 from app.services.email_service import EmailService
-from app.services.generation_settings_service import GenerationSettingsService
 from app.services.ingredient_service import IngredientService
 from app.services.lookup_cache_service import LookupCacheService
 from app.services.magic_link_service import MagicLinkService
@@ -87,18 +84,6 @@ def get_meal_review_service(
     return MealReviewService(session)
 
 
-def get_daily_service(
-    session: AsyncSession = Depends(get_session),
-) -> DailyService:
-    return DailyService(session)
-
-
-def get_generation_settings_service(
-    session: AsyncSession = Depends(get_session),
-) -> GenerationSettingsService:
-    return GenerationSettingsService(session)
-
-
 def get_quota_service() -> QuotaService:
     # Deliberately not Depends(get_session): the service opens and commits its own
     # short transactions (see its module docstring), so it takes the factory.
@@ -134,20 +119,6 @@ def get_auth_service(
     http_client: httpx.AsyncClient = Depends(get_http_client),
 ) -> AuthService:
     return AuthService(session, magic_links, users, quota, emails, http_client)
-
-
-async def get_composer_streamer(
-    session: AsyncSession = Depends(get_session),
-) -> ComposerStreamer:
-    """Wire the live composer for the admin trigger."""
-    gen_settings = await GenerationSettingsService(session).get()
-    chat = build_chat_model(
-        LLMRequestConfig(
-            provider=gen_settings.composer_provider, model=gen_settings.composer_model
-        ),
-        temperature=settings.compose_temperature,
-    )
-    return ComposerStreamer(chat, get_embedder())
 
 
 async def _resolve_session_user(token: str | None, user_service: UserService) -> User | None:
@@ -202,8 +173,7 @@ def _unauthorized() -> HTTPException:
 
 
 # The provider name the SPA sends for the operator-funded tier. Deliberately not
-# a Provider enum member: resolve_llm_config never sees it, so the composer, the
-# cron scripts, and selectable_providers() cannot pick it up by accident.
+# a Provider enum member, so resolve_llm_config never sees it.
 SHARED_PROVIDER = "shared"
 
 # Key under which the resolved config is stashed on request.state, so the

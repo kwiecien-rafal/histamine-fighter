@@ -15,7 +15,6 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.admin import compose as admin_compose
 from app.config import settings
 from app.core.client_ip import warn_if_unproxied
 from app.core.disposable_domains import warm_blocklist
@@ -242,7 +241,6 @@ def create_app() -> FastAPI:
         finally:
             structlog.contextvars.clear_contextvars()
 
-    app.include_router(admin_compose.router)
     app.include_router(web_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

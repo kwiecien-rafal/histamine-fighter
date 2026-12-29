@@ -20,7 +20,7 @@ them.
 
 import json
 from collections.abc import Iterable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -41,7 +41,7 @@ from app.schemas.meal import (
     ProposedIngredient,
     normalize_ingredients,
 )
-from app.services.meal_service import MANUAL_MODEL
+from app.services.saved_meal_service import MANUAL_MODEL
 
 _WEB_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = _WEB_DIR / "templates"
@@ -104,28 +104,12 @@ templates.env.globals["MAX_INGREDIENT_CHARS"] = MAX_INGREDIENT_CHARS
 templates.env.globals["SHARED_DAILY_LIMIT"] = settings.shared_user_daily_limit
 
 
-def board_date(value: date) -> str:
-    """A board's calendar date, as 'Friday, 28 August 2026'."""
-    return value.strftime("%A, %d %B %Y")
-
-
 def utc_time(value: datetime) -> str:
-    """A reveal time in UTC, as '10:00 UTC' — the same wall clock for every visitor."""
+    """A time in UTC, as '10:00 UTC' — the same wall clock for every visitor."""
     return value.astimezone(UTC).strftime("%H:%M UTC")
 
 
-def countdown(target: datetime) -> str:
-    """Roughly how long until a target, as '3h 05m', '12m', or 'any moment now'."""
-    minutes_left = int((target - datetime.now(UTC)).total_seconds() // 60)
-    if minutes_left < 1:
-        return "any moment now"
-    hours, minutes = divmod(minutes_left, 60)
-    return f"{hours}h {minutes:02d}m" if hours else f"{minutes}m"
-
-
-templates.env.filters["board_date"] = board_date
 templates.env.filters["utc_time"] = utc_time
-templates.env.filters["countdown"] = countdown
 
 
 class SwapRow(NamedTuple):

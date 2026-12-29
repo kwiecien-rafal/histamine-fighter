@@ -1,7 +1,7 @@
 """ORM model for per-user saved meals.
 
-Each row is one user's snapshot of a meal they saved: from the curated pool,
-the daily board, or a dish-lookup assessment. A snapshot, not a reference — the
+Each row is one user's snapshot of a meal they saved: from the curated pool or
+a dish-lookup assessment. A snapshot, not a reference — the
 user may edit their copy, the source rows change or get pruned independently,
 and a lookup result has no durable row to point at. ``source`` + ``source_key``
 keep provenance and dedupe repeat saves; ``edited_at`` marks a user-modified
@@ -37,7 +37,7 @@ class SavedMeal(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             values_callable=enum_values,
         )
     )
-    # Curated/daily: the source row's UUID as text. Lookup: the normalized dish
+    # Curated: the source row's UUID as text. Lookup: the normalized dish
     # name, derived server-side so a client cannot mint colliding or junk keys.
     source_key: Mapped[str]
     # Null for lookup saves: an assessed dish has no meal slot.

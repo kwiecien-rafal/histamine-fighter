@@ -20,7 +20,7 @@
     </div>
   </section>
 
-  {# Three tiles, written out rather than looped: the alt text is the wording drawn
+  {# Two tiles, written out rather than looped: the alt text is the wording drawn
      into each picture, so a reader who cannot see the shield still gets the label
      once and the caption once. The whole tile is the target, caption included. #}
   <section class="weapons">
@@ -40,16 +40,6 @@
         </a>
       </li>
       <li class="weapon">
-        <a class="weapon__link" href="{{ url_for('web.daily').path }}">
-          <img class="weapon__art"
-               src="{{ url_for('static', path='images/weapon-daily-board.png').path }}"
-               alt="Daily board"
-               width="359"
-               height="631" />
-          <span class="weapon__note">Four safe meals, composed fresh every day and waiting for you.</span>
-        </a>
-      </li>
-      <li class="weapon">
         <a class="weapon__link" href="{{ url_for('web.learn').path }}">
           <img class="weapon__art"
                src="{{ url_for('static', path='images/weapon-knowledge-hub.png').path }}"
@@ -63,35 +53,5 @@
         </a>
       </li>
     </ul>
-  </section>
-
-  <section class="stack">
-    <h2>Today's meals</h2>
-    <p class="muted">Four safe meals, composed new each day.</p>
-    {{ ui.medical_note() }}
-
-    {% if board.status == "revealed" %}
-      <ul class="grid plain-list">
-        {% for meal in board.meals %}
-          <li class="card">
-            <p><span class="badge">{{ ui.meal_type_label(meal.meal_type.value) }}</span></p>
-            <h3>{{ meal.name }}</h3>
-            <p class="small muted">{{ meal.description }}</p>
-          </li>
-        {% endfor %}
-      </ul>
-      <p><a href="{{ url_for('web.daily').path }}">See the full board, with recipes and composition traces →</a></p>
-    {% elif board.reveal_at %}
-      <p class="notice">
-        Today's board unlocks at {{ board.reveal_at | utc_time }},
-        about {{ board.reveal_at | countdown }} from now.
-        <a href="{{ url_for('web.daily').path }}">Watch for the reveal on the board →</a>
-      </p>
-    {% else %}
-      <p class="notice">
-        Today's board hasn't been set yet.
-        <a href="{{ url_for('web.meals').path }}">Browse the safe meals instead</a>.
-      </p>
-    {% endif %}
   </section>
 {% endblock %}

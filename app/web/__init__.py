@@ -2,7 +2,7 @@
 
 Routes here are thin: they call the service layer through ``Depends`` providers, hand
 the resulting view models to a template, and hold no business logic. They are kept out
-of the OpenAPI schema, which documents the admin compose routes only.
+of the OpenAPI schema.
 
 The session is resolved once for the whole router, so the shell every page extends
 can show the signed-in account without any page asking for it.

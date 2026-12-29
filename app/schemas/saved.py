@@ -1,9 +1,9 @@
 """Schemas for per-user saved meals.
 
-The save request is a union discriminated on ``source``: curated and daily saves
-send only the source row's id and the server copies the content (so a snapshot of
+The save request is a union discriminated on ``source``: a curated save sends
+only the source row's id and the server copies the content (so a snapshot of
 pool content is always authentic), while a lookup save must carry its content —
-normalized through the same helpers the composer uses, so a client can never
+normalized through the same helpers the admin edit uses, so a client can never
 store more than an assessment could legitimately hold. The response shapes stay
 close to the public meal views the profile renders alongside.
 """
@@ -33,9 +33,9 @@ MAX_MODEL_CHARS = 100
 
 
 class SaveByReference(BaseModel):
-    """Save a curated meal or a daily suggestion: an id, never client content."""
+    """Save a curated meal: an id, never client content."""
 
-    source: Literal[SaveSource.CURATED, SaveSource.DAILY]
+    source: Literal[SaveSource.CURATED]
     source_id: UUID
 
 
@@ -118,7 +118,7 @@ SaveRequest = Annotated[SaveByReference | SaveFromLookup, Field(discriminator="s
 class SavedMealUpdate(MealEditFields):
     """A user's edit to their own saved copy.
 
-    The same allowlisted, composer-normalized surface as the admin edit, so a user
+    The same allowlisted, normalized surface as the admin edit, so a user
     copy can only hold content shaped like a real meal. ``confirm_flagged`` is inert
     here: personal copies pass no index gate, they just lose the verified badge.
     Tags diverge from the free-form admin surface: saved meals only accept the
@@ -128,7 +128,7 @@ class SavedMealUpdate(MealEditFields):
     @field_validator("tags", mode="before")
     @classmethod
     def _normalize_tags(cls, value: object) -> object:
-        # Overrides the composer's 8-tag cap, which would silently drop picks from
+        # Overrides the shared 8-tag cap, which would silently drop picks from
         # the 11-value vocabulary. Just trims and drops blanks; the closed set below
         # bounds the count and rejects anything off-vocabulary.
         if not isinstance(value, list):

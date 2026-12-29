@@ -52,8 +52,6 @@ async def _seed(session: AsyncSession, embedder: Embedder) -> MealService:
                 ingredients=[],
                 recipe=None,
                 tags=[],
-                model="eval",
-                reasoning_trace=[],
                 approval_status=ApprovalStatus.APPROVED,
                 embedding=vector,
             )

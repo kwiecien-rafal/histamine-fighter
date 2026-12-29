@@ -6,13 +6,11 @@ the page promises. Markup is deliberately not asserted beyond that — restyling
 page must not fail its test.
 """
 
-from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from tests.web.factories import add_daily_suggestion
 
 
 async def test_home_renders_without_any_data(client: AsyncClient) -> None:
@@ -21,44 +19,14 @@ async def test_home_renders_without_any_data(client: AsyncClient) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert "Choose your weapon" in response.text
-    assert "hasn't been set yet" in response.text
 
 
-async def test_home_shows_the_revealed_board(client: AsyncClient, session: AsyncSession) -> None:
-    now = datetime.now(UTC)
-    await add_daily_suggestion(
-        session, reveal_at=now - timedelta(hours=2), on=now.date(), name="Courgette ribbons"
-    )
-
-    response = await client.get("/")
-
-    assert response.status_code == 200
-    assert "Courgette ribbons" in response.text
-    assert "Breakfast" in response.text
-
-
-async def test_home_counts_down_to_a_locked_board(
-    client: AsyncClient, session: AsyncSession
-) -> None:
-    now = datetime.now(UTC)
-    await add_daily_suggestion(
-        session, reveal_at=now + timedelta(hours=3), on=now.date(), name="Still secret"
-    )
-
-    response = await client.get("/")
-
-    assert response.status_code == 200
-    # A locked board discloses nothing but its unlock time.
-    assert "Still secret" not in response.text
-    assert "unlocks at" in response.text
-
-
-async def test_home_offers_the_three_weapons(client: AsyncClient) -> None:
+async def test_home_offers_both_weapons(client: AsyncClient) -> None:
     """The rack is the home page's navigation, so each shield must reach its page."""
     response = await client.get("/")
 
     assert response.status_code == 200
-    for path in ("/lookup", "/daily", "/learn"):
+    for path in ("/lookup", "/learn"):
         assert f'href="{path}"' in response.text, path
     assert 'alt="Check a dish"' in response.text
     assert "/static/images/weapon-check-a-dish.png" in response.text
@@ -89,7 +57,7 @@ async def test_terms_page_renders(client: AsyncClient) -> None:
 
 async def test_every_page_carries_the_shell(client: AsyncClient) -> None:
     """Navigation and the medical disclaimer come from base.html, so they are on all of them."""
-    for path in ("/", "/daily", "/meals", "/learn", "/privacy", "/terms"):
+    for path in ("/", "/lookup", "/meals", "/learn", "/privacy", "/terms"):
         response = await client.get(path)
 
         assert response.status_code == 200, path
@@ -107,11 +75,11 @@ async def test_unrouted_path_renders_an_html_not_found(client: AsyncClient) -> N
 
 
 async def test_web_route_404_keeps_its_own_message(client: AsyncClient) -> None:
-    response = await client.get("/daily?on=1999-01-01")
+    response = await client.get(f"/meals/{uuid4()}")
 
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("text/html")
-    assert "No board is available for that date." in response.text
+    assert "That meal is not in the public pool." in response.text
 
 
 async def test_admin_404_is_still_json(client: AsyncClient) -> None:

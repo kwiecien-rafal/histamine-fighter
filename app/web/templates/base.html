@@ -25,12 +25,9 @@
     <header class="masthead">
       <div class="wrap">
         <a class="masthead__brand" href="{{ url_for('web.home').path }}">HistamineFighter</a>
-        {# The three destinations the home page offers as weapons, in the same words.
-           Safe meals keeps its place in the footer instead, since it is a library to
-           wander into rather than one of the three things the site is for. #}
         <nav class="masthead__nav" aria-label="Sections">
           {{ ui.nav_link(request, "/lookup", "check-a-dish") }}
-          {{ ui.nav_link(request, "/daily", "daily board") }}
+          {{ ui.nav_link(request, "/meals", "safe meals") }}
           {{ ui.nav_link(request, "/learn", "knowledge hub") }}
         </nav>
         <div class="masthead__session">

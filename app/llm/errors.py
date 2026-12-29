@@ -2,7 +2,7 @@
 
 The provider-resolution code knows nothing about HTTP. It raises these instead
 of ``fastapi.HTTPException`` so it works the same whether it is called from a
-request or from a script with no request in scope (the daily-suggestions cron).
+request or from a script with no request in scope.
 The API boundary translates them to status codes; other callers handle them as
 ordinary exceptions.
 """

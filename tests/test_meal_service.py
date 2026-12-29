@@ -7,7 +7,6 @@ from app.enums import ApprovalStatus, MealType
 from app.models import CuratedMeal
 from app.models.curated_meal import meal_embedding_text
 from app.schemas.admin import AdminMealUpdate
-from app.schemas.meal import ComposedMeal, ProposedIngredient, TraceEvent
 from app.services.meal_service import MealService, public_card, public_detail
 from tests.fakes import FakeEmbedder
 
@@ -33,8 +32,6 @@ async def _add_meal(
             ingredients=ingredients or [],
             recipe=None,
             tags=tags,
-            model="fake/test",
-            reasoning_trace=[],
             approval_status=approval_status,
             embedding=vector,
         )
@@ -258,34 +255,6 @@ async def test_similarity_floor_drops_weak_matches(
     assert [match.meal.name for match in results] == ["Courgette herb salad"]
 
 
-# --- store_pending ----------------------------------------------------------------
-
-
-async def test_store_pending_persists_a_pending_row_with_trace_and_embedding(
-    session: AsyncSession, fake_embedder: FakeEmbedder
-) -> None:
-    meal = ComposedMeal(
-        name="Courgette ribbon salad",
-        meal_type=MealType.DINNER,
-        description="raw courgette ribbons with olive oil and fresh herbs",
-        ingredients=[ProposedIngredient(name="courgette", category="vegetable")],
-        recipe=["Peel into ribbons."],
-        tags=["fresh"],
-        unverified_ingredients=["mystery spice"],
-        model="fake/test",
-        reasoning_trace=[TraceEvent(kind="verify", text="cleared the index")],
-    )
-
-    row = await MealService(session, fake_embedder).store_pending(meal)
-    await session.flush()
-
-    assert row.approval_status is ApprovalStatus.PENDING
-    assert row.name == "Courgette ribbon salad"
-    assert row.unverified_ingredients == ["mystery spice"]
-    assert [event["text"] for event in row.reasoning_trace] == ["cleared the index"]
-    assert row.embedding  # the meal was embedded for later retrieval
-
-
 async def test_off_topic_query_returns_nothing(
     session: AsyncSession, fake_embedder: FakeEmbedder
 ) -> None:
@@ -353,8 +322,6 @@ async def _add_pending(
         ingredients=[{"name": "courgette", "category": "vegetable"}],
         recipe=["Cook it."],
         tags=tags,
-        model="fake/test",
-        reasoning_trace=[],
         approval_status=ApprovalStatus.PENDING,
         embedding=vector,
     )
@@ -414,21 +381,15 @@ async def test_apply_edit_skips_reembed_when_only_ingredients_change(
 # --- the public shapes ------------------------------------------------------------
 
 
-async def test_public_shapes_hide_the_models_prose_and_review_notes(
+async def test_public_detail_hides_the_review_notes(
     session: AsyncSession, fake_embedder: FakeEmbedder
 ) -> None:
     meal = await _add_pending(session, fake_embedder, name="Salad", description="raw", tags=[])
     meal.unverified_ingredients = ["mystery spice"]
     meal.cautioned_ingredients = []
-    meal.reasoning_trace = [
-        {"kind": "draft", "text": "thinking out loud"},
-        {"kind": "verify", "text": "All ingredients cleared the index."},
-    ]
 
     detail = public_detail(meal)
 
-    assert public_card(meal).has_trace is True
-    assert [event.kind for event in detail.trace] == ["verify"]
     assert "unverified_ingredients" not in detail.model_dump()
 
 
@@ -437,9 +398,7 @@ async def test_public_card_flags_absent_content(
 ) -> None:
     meal = await _add_pending(session, fake_embedder, name="Bare", description="raw", tags=[])
     meal.recipe = None
-    meal.reasoning_trace = [{"kind": "draft", "text": "just musing"}]
 
     card = public_card(meal)
 
     assert card.has_recipe is False
-    assert card.has_trace is False

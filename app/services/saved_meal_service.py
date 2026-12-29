@@ -1,15 +1,12 @@
 """Service for per-user saved meals. Never commits; the request session owns that.
 
-Saves are snapshots: curated and daily content is copied server-side from the
-source row at save time (the route enforces the approval/reveal gates first), a
-lookup save stores the client's normalized assessment. Inserts go through
-``INSERT .. ON CONFLICT DO NOTHING`` so two racing taps on the same save button cannot
-raise a unique violation into the request session; the loser reads the winner's
-row. One consequence worth knowing: a daily slot the admin regenerates keeps its
-id but goes back to pending and off the board, so a save pointing at it simply
-goes stale until re-approval. Lookup saves are keyed on the client-minted
-per-result id, so every assessment result can be saved on its own; a name that
-collides with an existing save gets a " (n)" suffix instead of being rejected.
+Saves are snapshots: curated content is copied server-side from the source row at
+save time (the route enforces the approval gate first), a lookup save stores the
+client's normalized assessment. Inserts go through ``INSERT .. ON CONFLICT DO
+NOTHING`` so two racing taps on the same save button cannot raise a unique violation
+into the request session; the loser reads the winner's row. Lookup saves are keyed on
+the client-minted per-result id, so every assessment result can be saved on its own; a
+name that collides with an existing save gets a " (n)" suffix instead of being rejected.
 """
 
 from collections.abc import Sequence
@@ -23,10 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.recipe import RecipeAgent
 from app.config import settings
-from app.enums import ApprovalStatus, SavedMealTag, SaveSource
+from app.enums import SavedMealTag, SaveSource
 from app.llm.request import RequestLLM
-from app.models import CuratedMeal, DailySuggestion, SavedMeal
-from app.schemas.daily import DailyMealContent
+from app.models import CuratedMeal, SavedMeal
 from app.schemas.meal import MAX_DISH_CHARS, CautionedIngredient, ProposedIngredient
 from app.schemas.saved import (
     SavedMealCard,
@@ -37,8 +33,11 @@ from app.schemas.saved import (
     SaveRequest,
 )
 from app.schemas.usage import LLMUsage
-from app.services.daily_service import DailyService
 from app.services.meal_service import MealService
+
+# The ``model`` value a saved copy of a curated meal carries in place of a producing
+# model. The attribution macro reads this constant to render it as "Curated by admin".
+MANUAL_MODEL = "manual"
 
 
 class SavedMealNotFound(Exception):
@@ -141,25 +140,7 @@ class SavedMealService:
             # so seeding starts from the meal slot alone.
             tags=[row.meal_type.value],
             cautioned_ingredients=list(row.cautioned_ingredients),
-            model=row.model,
-            verdict=None,
-        )
-
-    async def save_daily(self, user_id: UUID, row: DailySuggestion) -> tuple[SavedMeal, bool]:
-        """Snapshot a revealed daily suggestion."""
-        content = DailyMealContent.model_validate(row.content)
-        return await self._upsert(
-            user_id,
-            SaveSource.DAILY,
-            str(row.id),
-            meal_type=row.meal_type,
-            name=content.name,
-            description=content.description,
-            ingredients=[item.model_dump() for item in content.ingredients],
-            recipe=content.recipe,
-            tags=[row.meal_type.value],
-            cautioned_ingredients=[item.model_dump() for item in content.cautioned_ingredients],
-            model=row.model,
+            model=MANUAL_MODEL,
             verdict=None,
         )
 
@@ -187,7 +168,6 @@ class SavedMealService:
         payload: SaveRequest,
         *,
         meals: MealService,
-        daily: DailyService,
     ) -> tuple[SavedMeal, bool]:
         """Save a meal from any source; the flag is False when it was already saved."""
         if isinstance(payload, SaveFromLookup):
@@ -204,22 +184,10 @@ class SavedMealService:
 
         if isinstance(payload, SaveFromLookup):
             return await self.save_lookup(user_id, payload)
-        if payload.source is SaveSource.CURATED:
-            meal = await meals.get_approved(payload.source_id)
-            if meal is None:
-                raise SavedMealNotFound
-            return await self.save_curated(user_id, meal)
-
-        suggestion = await daily.get(payload.source_id)
-        if (
-            suggestion is None
-            or suggestion.approval_status is not ApprovalStatus.APPROVED
-            or datetime.now(UTC) < suggestion.reveal_at
-        ):
-            # Unknown, unapproved, and unrevealed are indistinguishable on purpose:
-            # a saved id must not become a probe for tomorrow's board.
+        meal = await meals.get_approved(payload.source_id)
+        if meal is None:
             raise SavedMealNotFound
-        return await self.save_daily(user_id, suggestion)
+        return await self.save_curated(user_id, meal)
 
     async def generate_recipe(
         self,

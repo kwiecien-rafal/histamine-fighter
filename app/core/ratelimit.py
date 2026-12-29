@@ -1,7 +1,7 @@
 """Per-IP rate limiting (slowapi).
 
 One process-wide ``Limiter``; routes opt in with ``@limiter.limit(...)``. The limit is read from settings per request so it stays configurable via
-``RATE_LIMIT_PER_MINUTE`` without re-decorating.
+``AUTH_RATE_LIMIT_PER_MINUTE`` without re-decorating.
 
 Behind a reverse proxy the remote address is the proxy's; real client IPs need
 the proxy to set the forwarding headers and uvicorn's ``--proxy-headers``.
@@ -21,11 +21,6 @@ def _rate_limit_key(request: Request) -> str:
 
 
 limiter = Limiter(key_func=_rate_limit_key)
-
-
-def llm_rate_limit() -> str:
-    """The shared per-IP limit for endpoints that invoke a language model."""
-    return f"{settings.rate_limit_per_minute}/minute"
 
 
 def auth_rate_limit() -> str:

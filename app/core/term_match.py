@@ -2,7 +2,7 @@
 
 One implementation of a fiddly rule used in two places: dropping a retrieved meal
 that uses an avoided term (:class:`~app.services.meal_service.MealService`) and
-scanning a recipe step for an index-flagged ingredient (the composer's safety
+scanning a recipe step for an index-flagged ingredient (the recipe agent's safety
 gate). Tokens are word runs, naively singularized, so plural prose ("add the
 tomatoes") still matches a singular term ("tomato") and punctuation ("deglaze with
 red wine.") does not hide a match. Purely lexical, never semantic.

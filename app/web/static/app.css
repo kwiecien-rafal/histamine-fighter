@@ -637,9 +637,9 @@ details[open] summary {
 }
 
 /* One shield width drives the rack: the art, the caption under it, and how far the
-   middle one hangs are all read off it, so the three stay in proportion at every
+   second one hangs are all read off it, so the two stay in proportion at every
    viewport. The art is 359x631 — far taller than it is wide — so it has to stay
-   narrow or a row of three becomes a wall. */
+   narrow. */
 .weapons {
   --shield: clamp(5.5rem, 15vw, 10rem);
   text-align: center;
@@ -653,12 +653,12 @@ details[open] summary {
   margin-bottom: 2rem;
 }
 
-/* Three shields, the middle one hanging lower so the row reads as a rack. The drop is
+/* Two shields, the second one hanging lower so the row reads as a rack. The drop is
    a fraction of the shield rather than a fixed length, so it stays visibly a stagger
    as the art shrinks instead of fading into the gap. */
 .weapons__rack {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   align-items: start;
   gap: 1rem 1.5rem;
 }
@@ -714,7 +714,7 @@ details[open] summary {
 }
 
 /* The wordmark stops sitting beside the pitch well before the shields stop sitting
-   beside each other: a 5.5rem title needs the room, three small shields do not. */
+   beside each other: a 5.5rem title needs the room, two small shields do not. */
 @media (max-width: 48rem) {
   .hero {
     grid-template-columns: 1fr;
@@ -722,7 +722,7 @@ details[open] summary {
   }
 }
 
-/* Only down here is a row of three genuinely too tight. Stacked, the stagger means
+/* Only down here is the row genuinely too tight. Stacked, the stagger means
    nothing and the art can afford to be bigger again. */
 @media (max-width: 30rem) {
   .weapons {

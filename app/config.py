@@ -81,10 +81,7 @@ class Settings(BaseSettings):
     # 200, silently not sending.
     magic_send_ip_daily_limit: int = Field(default=20, ge=1)
 
-    # Per-IP ceiling for the LLM-backed endpoints (the ones that cost money).
-    rate_limit_per_minute: int = 10
-
-    # Tighter per-IP ceiling on admin credential checks, to blunt brute force.
+    # Per-IP ceiling on admin credential checks, to blunt brute force.
     auth_rate_limit_per_minute: int = 5
 
     # Most saved meals one account may hold; an abuse bound on storage, not a
@@ -96,51 +93,10 @@ class Settings(BaseSettings):
     # the TTL is garbage collection, not correctness.
     lookup_cache_ttl_days: int = 90
 
-    # Hour the daily board unlocks, applied by the generation script when it stamps
-    # each suggestion's reveal time. Deliberately UTC, not local: the board reveals
-    # at the same instant for every visitor worldwide.
-    daily_reveal_hour_utc: int = Field(default=10, ge=0, le=23)
-
-    # How many days ahead, starting tomorrow, the nightly cron keeps the board filled.
-    # 1 preserves the "just tomorrow" cadence; raise for a longer auto-runway.
-    daily_cron_horizon_days: int = Field(default=1, ge=1, le=14)
-
-    # The furthest ahead, in days from today, an admin may manually queue a board.
-    daily_queue_max_ahead_days: int = Field(default=14, ge=1, le=90)
-
-    # How many days back the public past-board view can read, and the retention the
-    # nightly cron prunes to. The two share one value so history stays bounded to
-    # exactly what can be shown.
-    daily_history_days: int = Field(default=7, ge=1, le=90)
-
     # Database connection. Default points at the Postgres in docker-compose.
     database_url: str = "postgresql+asyncpg://histamine:histamine@localhost:5432/histamine"
 
     llm_provider: str = "ollama"
-
-    # Composer sampling temperature, shared by the cron, the headless script, and the
-    # live admin demo so they cannot drift apart. Creative enough that meals vary run
-    # to run; safety never rides on the sampler, it is gated in code against the index.
-    compose_temperature: float = 0.4
-
-    # How many days of recent board names the composer is told not to repeat.
-    # 0 disables the do-not-repeat list entirely.
-    daily_variety_window_days: int = Field(default=14, ge=0, le=90)
-
-    # How many moderately compatible ingredients a composed meal may keep. Safety
-    # posture, not code structure: 0 restores the strict all-well-tolerated gate for
-    # deployments serving highly sensitive users. Incompatible and poorly tolerated
-    # ingredients always block regardless.
-    composer_max_moderate_ingredients: int = Field(default=2, ge=0, le=5)
-
-    # Whether a composed meal is quality-reviewed by an LLM judge before it is
-    # accepted. One extra structured call per accepted meal; disable on forks where
-    # the extra call is not worth it. Quality only, never safety: the index gate
-    # runs regardless.
-    composer_judge_enabled: bool = True
-
-    # How many of the judge's five yes/no criteria must pass.
-    composer_judge_threshold: int = Field(default=4, ge=1, le=5)
 
     # Fixed for the whole corpus: stored and query vectors must share one model.
     embedding_backend: str = "fastembed"

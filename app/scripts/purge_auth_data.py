@@ -7,7 +7,7 @@ day so recent abuse (attempt caps, send bursts) stays inspectable, then dropped.
 Usage counters only *drive* quotas for the current UTC day; older rows are kept
 30 days for abuse triage (which /64 farmed signups last week), then dropped.
 
-Run it daily from cron, next to the meals generation job:
+Run it daily from cron:
 
     uv run python -m app.scripts.purge_auth_data
 """

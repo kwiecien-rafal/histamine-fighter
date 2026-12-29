@@ -1,6 +1,6 @@
 """Unit tests for the shared lexical term matcher, with no database.
 
-Covers the two behaviours the composer's recipe scan and the meal-retrieval
+Covers the two behaviours the recipe agent's scan and the meal-retrieval
 exclude both depend on: plural-insensitive tokens, and the directional ``found_in``
 (a term must occur in prose) versus the symmetric ``matched`` (two names overlap).
 """

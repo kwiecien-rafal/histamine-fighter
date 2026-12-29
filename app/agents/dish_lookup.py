@@ -34,7 +34,7 @@ read nothing, so it is not evidence of safety — any errored lookup keeps the
 verdict at "depends" or worse.
 """
 
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import assert_never
 
@@ -573,10 +573,6 @@ class DishLookupAgent(BaseAgent):
             input_tag="<dish_text>",
         )
         self._adapt_user_template = load_prompt("dish_lookup/adapt_user")
-
-    def stream(self, dish: str) -> AsyncIterator[str]:
-        # Declared, not omitted, so the streaming contract stays explicit; deferred.
-        raise NotImplementedError("Streaming dish lookup is not implemented yet.")
 
     async def propose(self, dish: str) -> IngredientProposalResponse:
         """Decompose the dish into the ingredient list the user will confirm."""

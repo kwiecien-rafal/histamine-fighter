@@ -1,9 +1,9 @@
 """The moderation side of the admin gate: review, approve, reject curated meals.
 
-Reads the composer's pending output and moves a meal to approved or rejected.
-Approval is real safety work, not a rubber stamp: code can only verify the
-ingredients the model chose to list, so the human closes the omission gap (the
-safety invariant). Approving stamps who signed off and when, for the audit trail.
+Lists the pending meals and moves each to approved or rejected. Approval is real
+safety work, not a rubber stamp: code can only verify the ingredients a meal lists,
+so the human closes the omission gap (the safety invariant). Approving stamps who
+signed off and when, for the audit trail.
 Never commits; the route layer owns the transaction.
 """
 

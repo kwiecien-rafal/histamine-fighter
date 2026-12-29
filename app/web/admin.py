@@ -1,24 +1,16 @@
-"""The admin panel: the review queues, the moderation actions, and the live composer.
+"""The admin panel: the review queue, the moderation actions, and the meal forms.
 
 Every write goes through the service layer, which owns the approval stamps, the index
 re-check that gates an edit, and the manual-meal safety gate; these routes turn a form
 into that call and its refusal into page copy.
 
-Composition is the exception. Its endpoints stream Server-Sent Events over a POST, which
-neither a form nor htmx's SSE extension can consume (EventSource is GET-only), so the
-panel's one script drives them directly. They stay POST deliberately: a run spends real
-tokens and writes a row, so it belongs behind the same Origin check as every other write.
+Values are shown as the domain states them (``pending``, ``breakfast``) rather than in
+the site's branded wording, so admin tooling stays neutral and readable.
 
-Values are shown as the domain states them — ``pending``, ``breakfast``, the model's own
-name — rather than in the site's branded wording, so admin tooling stays neutral and
-readable.
-
-Pages live at ``/admin`` and their writes under ``/admin/ui/*``, clear of the
-streaming routes at ``/admin/compose``.
+Pages live at ``/admin`` and their writes under ``/admin/ui/*``.
 """
 
-from datetime import UTC, date, datetime, timedelta
-from typing import Literal, NamedTuple, TypeVar
+from typing import Literal, NamedTuple
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
@@ -35,37 +27,26 @@ from app.core.session_cookie import set_session_cookie
 from app.db.session import get_session
 from app.dependencies import (
     get_current_user_optional,
-    get_daily_service,
-    get_generation_settings_service,
     get_ingredient_service,
     get_meal_review_service,
     get_meal_service,
     get_user_service,
 )
 from app.enums import ApprovalStatus, MealType, Role
-from app.llm.errors import LLMError
-from app.llm.providers import Provider, selectable_providers
-from app.models import CuratedMeal, DailySuggestion
+from app.models import CuratedMeal
 from app.models.user import User
 from app.schemas.admin import (
     MAX_EMAIL_CHARS,
     MAX_PASSWORD_CHARS,
-    AdminDailyUpdate,
     AdminLoginRequest,
     AdminMealCreate,
     AdminMealRead,
     AdminMealUpdate,
-    ComposeSettingsUpdate,
-    QueuedDay,
 )
-from app.schemas.daily import DailyMealContent
 from app.schemas.meal import (
     MAX_RECIPE_STEPS,
     MAX_TAGS,
-    ProposedIngredient,
 )
-from app.services.daily_service import DailyService
-from app.services.generation_settings_service import GenerationSettingsService
 from app.services.ingredient_service import IngredientService
 from app.services.meal_edit import UnsafeMealEdit
 from app.services.meal_review_service import MealReviewService
@@ -77,9 +58,6 @@ router = APIRouter(prefix="/admin")
 
 # What a moderation button may ask for.
 ModerationAction = Literal["approve", "reject", "delete"]
-
-# A row that either review queue can hand to an edit form.
-ReviewedRow = TypeVar("ReviewedRow", CuratedMeal, DailySuggestion)
 
 _REVIEW_STATES = {state.value for state in ApprovalStatus}
 
@@ -117,19 +95,18 @@ class Refusal(NamedTuple):
 
 
 class MealForm:
-    """The content fields every meal form posts, as one dependency the three writes share.
+    """The content fields every meal form posts, as one dependency both writes share.
 
-    The curated create, the curated edit, and the daily edit submit an identical shape:
-    one text input per ingredient from the shared editor macro, the recipe one step per
-    line, tags comma separated. Read back here and handed to the admin schemas, whose
-    normalizers do the trimming, deduping, and capping — so a page edit can only store
-    what the composer could have produced.
+    The create and the edit submit an identical shape: one text input per ingredient from
+    the shared editor macro, the recipe one step per line, tags comma separated. Read back
+    here and handed to the admin schemas, whose normalizers do the trimming, deduping, and
+    capping.
 
     Ingredient categories ride in the editor's hidden field rather than being re-read
-    from the stored row, so one dependency still serves all three writes — the create
-    has no stored row to read. The weaker source costs nothing: a category only ever
-    widens the index search toward an umbrella row, so the worst a wrong one can do is
-    flag an admin's own meal more cautiously at the compose gate.
+    from the stored row, so one dependency serves both writes: the create has no stored
+    row to read. The weaker source costs nothing: a category only ever widens the index
+    search toward an umbrella row, so the worst a wrong one can do is flag an admin's own
+    meal more cautiously at the gate.
     """
 
     def __init__(
@@ -191,18 +168,22 @@ async def panel(
     review_state: str = Query(default="", alias="status", description="Which curated tab."),
     user: User | None = Depends(get_current_user_optional),
     review: MealReviewService = Depends(get_meal_review_service),
-    daily: DailyService = Depends(get_daily_service),
-    generation: GenerationSettingsService = Depends(get_generation_settings_service),
 ) -> HTMLResponse:
-    """The whole panel: the composer's settings and triggers, the queue, and the pool."""
+    """The whole panel: the curated pool, one review state at a time."""
     if user is None or user.role is not Role.ADMIN:
         return _sign_in_page(request)
-    return await _panel_page(
-        request,
-        review=review,
-        daily=daily,
-        generation=generation,
-        curated_state=_review_state(review_state),
+    curated_state = _review_state(review_state)
+    rows = await review.list_by_status(curated_state)
+    return _private(
+        templates.TemplateResponse(
+            request,
+            "admin.html",
+            {
+                "meals": [AdminMealRead.model_validate(row) for row in rows],
+                "curated_state": curated_state,
+                "review_states": list(ApprovalStatus),
+            },
+        )
     )
 
 
@@ -247,41 +228,13 @@ async def _authenticate(
     return await user_service.authenticate_admin(payload, ip=client_ip(request))
 
 
-@router.post("/ui/settings", name="web.admin_settings")
-async def update_compose_settings(
-    request: Request,
-    provider: Provider = Form(),
-    model: str = Form(default=""),
-    admin: User = Depends(require_admin_page),
-    generation: GenerationSettingsService = Depends(get_generation_settings_service),
-    review: MealReviewService = Depends(get_meal_review_service),
-    daily: DailyService = Depends(get_daily_service),
-) -> Response:
-    """Set which provider and model the composer runs on, here and in the nightly cron."""
-    payload = ComposeSettingsUpdate(provider=provider, model=model.strip() or None)
-    try:
-        await generation.set_composer(payload.provider.value, payload.model, actor=admin.email)
-    except LLMError as exc:
-        # The choice comes from a list of configured providers, so the one refusal left is
-        # OpenRouter, which has no sensible default model and needs one named.
-        return await _panel_page(
-            request,
-            review=review,
-            daily=daily,
-            generation=generation,
-            curated_state=ApprovalStatus.PENDING,
-            error=f"That composer setting was refused: {exc}",
-        )
-    return _back_to("settings")
-
-
 # Declared before the ``{meal_id}`` route below, which would otherwise claim this path and
 # refuse "new" as a malformed id.
 @router.get("/ui/meals/new", response_class=HTMLResponse, name="web.admin_meal_new")
 async def new_meal_form(
     request: Request, _admin: User = Depends(require_admin_page)
 ) -> HTMLResponse:
-    """The blank form for a hand-written meal, held to the same index gate as a composed one."""
+    """The blank form for a hand-written meal."""
     return _meal_form_page(
         request,
         heading="Write a meal by hand",
@@ -315,7 +268,7 @@ async def create_meal(
             selected_meal_type=meal_type,
             refusal=_refusal(exc),
         )
-    return _back_to("curated")
+    return _back_to_pool()
 
 
 @router.get("/ui/meals/{meal_id}", response_class=HTMLResponse)
@@ -332,9 +285,7 @@ async def edit_meal_form(
         heading=f"Edit {meal.name}",
         subtitle=f"curated pool · {meal.meal_type.value}",
         action=f"/admin/ui/meals/{meal_id}",
-        fields=_stored_fields(
-            meal.name, meal.description, meal.ingredients, meal.recipe, meal.tags
-        ),
+        fields=_stored_fields(meal),
     )
 
 
@@ -361,7 +312,7 @@ async def edit_meal(
             fields=form.as_fields(),
             refusal=_refusal(exc),
         )
-    return _back_to("curated")
+    return _back_to_pool()
 
 
 @router.post("/ui/meals/{meal_id}/{action}")
@@ -381,108 +332,7 @@ async def moderate_meal(
         await service.reject(meal_id)
     else:
         await service.delete(meal_id, actor=admin.email)
-    return _back_to("curated", review_state=_review_state(review_state))
-
-
-@router.get("/ui/daily/{suggestion_id}", response_class=HTMLResponse)
-async def edit_suggestion_form(
-    request: Request,
-    suggestion_id: UUID,
-    _admin: User = Depends(require_admin_page),
-    daily: DailyService = Depends(get_daily_service),
-) -> HTMLResponse:
-    """The edit form for one pending daily slot."""
-    suggestion = _editable(await daily.get(suggestion_id))
-    content = DailyMealContent.model_validate(suggestion.content)
-    return _meal_form_page(
-        request,
-        heading=f"Edit {content.name}",
-        subtitle=f"{suggestion.suggestion_date} · {suggestion.meal_type.value}",
-        action=f"/admin/ui/daily/{suggestion_id}",
-        fields=_stored_fields(
-            content.name, content.description, content.ingredients, content.recipe, content.tags
-        ),
-    )
-
-
-@router.post("/ui/daily/{suggestion_id}")
-async def edit_suggestion(
-    request: Request,
-    suggestion_id: UUID,
-    form: MealForm = Depends(),
-    admin: User = Depends(require_admin_page),
-    daily: DailyService = Depends(get_daily_service),
-    ingredient_service: IngredientService = Depends(get_ingredient_service),
-) -> Response:
-    """Rewrite a pending daily slot, re-checked against the index before it is saved."""
-    suggestion = _editable(await daily.get(suggestion_id))
-    try:
-        payload = AdminDailyUpdate.model_validate(form.as_payload())
-        await daily.edit_pending(suggestion_id, payload, ingredients=ingredient_service)
-    except (ValidationError, UnsafeMealEdit) as exc:
-        return _meal_form_page(
-            request,
-            heading=f"Edit {DailyMealContent.model_validate(suggestion.content).name}",
-            subtitle=f"{suggestion.suggestion_date} · {suggestion.meal_type.value}",
-            action=f"/admin/ui/daily/{suggestion_id}",
-            fields=form.as_fields(),
-            refusal=_refusal(exc),
-        )
-    return _back_to("queue")
-
-
-@router.post("/ui/daily/{suggestion_id}/{action}")
-async def moderate_suggestion(
-    suggestion_id: UUID,
-    action: ModerationAction,
-    admin: User = Depends(require_admin_page),
-    daily: DailyService = Depends(get_daily_service),
-) -> Response:
-    """Approve, reject, or permanently remove one daily slot."""
-    # A slot that went while the panel sat open is a no-op, as above.
-    if action == "approve":
-        await daily.approve(suggestion_id, actor=admin.email)
-    elif action == "reject":
-        await daily.reject(suggestion_id)
-    else:
-        await daily.delete(suggestion_id, actor=admin.email)
-    return _back_to("queue")
-
-
-async def _panel_page(
-    request: Request,
-    *,
-    review: MealReviewService,
-    daily: DailyService,
-    generation: GenerationSettingsService,
-    curated_state: ApprovalStatus,
-    error: str | None = None,
-) -> HTMLResponse:
-    """Render the panel: the composer's settings and triggers, the queue, and one pool tab."""
-    today = datetime.now(UTC).date()
-    queue = await daily.list_queue(today=today)
-    stored = await generation.get()
-    rows = await review.list_by_status(curated_state)
-    return _private(
-        templates.TemplateResponse(
-            request,
-            "admin.html",
-            {
-                "meals": [AdminMealRead.model_validate(row) for row in rows],
-                "curated_state": curated_state,
-                "review_states": list(ApprovalStatus),
-                "queue": queue,
-                "meal_types": list(MealType),
-                "provider": stored.composer_provider,
-                "model": stored.composer_model,
-                "available_providers": selectable_providers(),
-                "today": today,
-                "latest_date": today + timedelta(days=settings.daily_queue_max_ahead_days),
-                "compose_date": _default_compose_date(queue, today),
-                "error": error,
-            },
-        )
-    )
+    return _back_to_pool(review_state=_review_state(review_state))
 
 
 def _sign_in_page(request: Request, *, email: str = "", error: str | None = None) -> HTMLResponse:
@@ -532,33 +382,27 @@ def _meal_form_page(
     )
 
 
-def _stored_fields(
-    name: str,
-    description: str,
-    ingredients: list[ProposedIngredient],
-    recipe: list[str] | None,
-    tags: list[str],
-) -> dict[str, object]:
+def _stored_fields(meal: AdminMealRead) -> dict[str, object]:
     """A stored meal as the form's fields, in the shape the submission is read back from."""
     return {
-        "name": name,
-        "description": description,
-        "ingredients": ingredients,
-        "known_categories": known_categories(ingredients),
-        "recipe": "\n".join(recipe or []),
-        "tags": ", ".join(tags),
+        "name": meal.name,
+        "description": meal.description,
+        "ingredients": meal.ingredients,
+        "known_categories": known_categories(meal.ingredients),
+        "recipe": "\n".join(meal.recipe or []),
+        "tags": ", ".join(meal.tags),
     }
 
 
-def _editable(row: ReviewedRow | None) -> ReviewedRow:
-    """A row an edit form may open, or a redirect back to the panel."""
-    if row is None or row.approval_status is not ApprovalStatus.PENDING:
+def _editable(meal: CuratedMeal | None) -> CuratedMeal:
+    """A meal the edit form may open, or a redirect back to the panel."""
+    if meal is None or meal.approval_status is not ApprovalStatus.PENDING:
         raise HTTPException(
             status_code=status.HTTP_303_SEE_OTHER,
             detail="Only a pending meal can be edited.",
             headers={"Location": "/admin"},
         )
-    return row
+    return meal
 
 
 def _refusal(exc: Exception) -> Refusal:
@@ -573,24 +417,15 @@ def _refusal(exc: Exception) -> Refusal:
     return Refusal(str(getattr(exc, "detail", exc)), [], False)
 
 
-def _default_compose_date(queue: list[QueuedDay], today: date) -> date:
-    """The date a new daily composition most likely targets."""
-    incomplete = next((day for day in queue if day.missing_meal_types), None)
-    if incomplete is not None:
-        return incomplete.date
-    latest = today + timedelta(days=settings.daily_queue_max_ahead_days)
-    return min(queue[-1].date + timedelta(days=1), latest) if queue else today
-
-
 def _review_state(value: str) -> ApprovalStatus:
     """The requested curated tab; anything unrecognised falls back to the review queue."""
     return ApprovalStatus(value) if value in _REVIEW_STATES else ApprovalStatus.PENDING
 
 
-def _back_to(anchor: str, *, review_state: ApprovalStatus | None = None) -> RedirectResponse:
-    """Redirect to the panel section a write came from, so a reload cannot repeat it."""
+def _back_to_pool(*, review_state: ApprovalStatus | None = None) -> RedirectResponse:
+    """Redirect to the pool a write came from, so a reload cannot repeat it."""
     query = f"?status={review_state.value}" if review_state else ""
-    return RedirectResponse(f"/admin{query}#{anchor}", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(f"/admin{query}#curated", status_code=status.HTTP_303_SEE_OTHER)
 
 
 def _private(response: HTMLResponse) -> HTMLResponse:

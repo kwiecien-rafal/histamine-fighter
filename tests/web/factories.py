@@ -1,24 +1,19 @@
 """Row factories shared by the server-rendered page tests.
 
-These build the smallest rows that still exercise every branch a template has: a recipe, a caution note, and a
-trace all render differently from their absence.
+These build the smallest rows that still exercise every branch a template has: a recipe
+and a caution note render differently from their absence.
 """
 
-from datetime import date, datetime
-from typing import Any
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.embeddings import EMBEDDING_DIM
 from app.enums import ApprovalStatus, MealType, SafetyLevel, SavedMealTag, SaveSource
-from app.models import CuratedMeal, DailySuggestion, SavedMeal
+from app.models import CuratedMeal, SavedMeal
 
 ZERO_VECTOR = [0.0] * EMBEDDING_DIM
-DEFAULT_TRACE = [
-    {"kind": "draft", "text": "the model thinking out loud"},
-    {"kind": "verify", "text": "All ingredients cleared the index."},
-]
 
 
 async def add_curated_meal(
@@ -27,11 +22,10 @@ async def add_curated_meal(
     name: str = "Courgette ribbon salad",
     meal_type: MealType = MealType.LUNCH,
     approval_status: ApprovalStatus = ApprovalStatus.APPROVED,
-    model: str = "fake/test",
     cautioned: list[dict[str, str]] | None = None,
     created_at: datetime | None = None,
 ) -> CuratedMeal:
-    """An approved curated meal carrying a recipe, tags, and a reasoning trace."""
+    """An approved curated meal carrying a recipe and tags."""
     meal = CuratedMeal(
         name=name,
         meal_type=meal_type,
@@ -41,8 +35,6 @@ async def add_curated_meal(
         tags=["fresh"],
         unverified_ingredients=[],
         cautioned_ingredients=cautioned or [],
-        model=model,
-        reasoning_trace=DEFAULT_TRACE,
         approval_status=approval_status,
         embedding=ZERO_VECTOR,
     )
@@ -53,39 +45,6 @@ async def add_curated_meal(
     session.add(meal)
     await session.flush()
     return meal
-
-
-async def add_daily_suggestion(
-    session: AsyncSession,
-    *,
-    reveal_at: datetime,
-    on: date | None = None,
-    meal_type: MealType = MealType.BREAKFAST,
-    approval_status: ApprovalStatus = ApprovalStatus.APPROVED,
-    name: str = "Courgette ribbon salad",
-) -> DailySuggestion:
-    """One board slot on date ``on`` (default: the reveal date), locked or revealed by the clock."""
-    content: dict[str, Any] = {
-        "name": name,
-        "description": "raw courgette ribbons with olive oil and fresh herbs",
-        "ingredients": [{"name": "courgette", "category": "vegetable"}],
-        "recipe": ["Peel into ribbons.", "Toss with oil and herbs."],
-        "tags": ["fresh"],
-        "unverified_ingredients": [],
-        "cautioned_ingredients": [],
-    }
-    row = DailySuggestion(
-        suggestion_date=on if on is not None else reveal_at.date(),
-        meal_type=meal_type,
-        content=content,
-        model="fake/test",
-        reasoning_trace=DEFAULT_TRACE,
-        reveal_at=reveal_at,
-        approval_status=approval_status,
-    )
-    session.add(row)
-    await session.flush()
-    return row
 
 
 async def add_saved_meal(

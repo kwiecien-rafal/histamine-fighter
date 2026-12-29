@@ -1,11 +1,9 @@
 """Page tests for the shelf, one saved copy, and erasing an account.
 
-The saving rules themselves — the approval and reveal gates, the dedupe, the
+The saving rules themselves — the approval gate, the dedupe, the
 per-user cap — are covered against the service in test_saved_meals.py. What is
 asserted here is the browser's side: the form that reaches them, where a write redirects to, and what a refusal says.
 """
-
-from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -21,7 +19,7 @@ from app.schemas.meal import RecipeGeneration
 from app.schemas.usage import LLMUsage
 from app.web import profile
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
-from tests.web.factories import add_curated_meal, add_daily_suggestion, add_saved_meal
+from tests.web.factories import add_curated_meal, add_saved_meal
 
 
 async def _reload(session: AsyncSession, saved: SavedMeal) -> SavedMeal:
@@ -174,25 +172,6 @@ async def test_saving_a_meal_returns_to_the_page_it_was_saved_from(
     assert row.source_key == str(meal.id)
     # The page now offers the copy instead of a second save.
     assert f"/profile/meals/{row.id}" in (await user_client.get(f"/meals/{meal.id}")).text
-
-
-async def test_saving_a_revealed_daily_slot_from_the_board(
-    user_client: AsyncClient, session: AsyncSession
-) -> None:
-    now = datetime.now(UTC)
-    slot = await add_daily_suggestion(session, reveal_at=now - timedelta(hours=2), on=now.date())
-
-    response = await user_client.post(
-        "/profile/meals",
-        data={"source": "daily", "source_id": str(slot.id), "back_url": "/daily"},
-    )
-
-    assert response.status_code == 303
-    assert response.headers["location"] == "/daily"
-    row = (await session.execute(select(SavedMeal))).scalar_one()
-    assert row.source is SaveSource.DAILY
-    # The board now offers the copy in place of a second save.
-    assert f"/profile/meals/{row.id}" in (await user_client.get("/daily")).text
 
 
 async def test_saving_refuses_to_redirect_off_the_site(

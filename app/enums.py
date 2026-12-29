@@ -119,18 +119,10 @@ class MatchType(StrEnum):
 
 
 class TraceReading(StrEnum):
-    """One ingredient's reading on a composer trace step.
+    """Why the index check blocked an ingredient: rated avoid, or could not be read."""
 
-    The dish-level safety values, plus the two states the index cannot rate: a row
-    it could not read, and a name it has no entry for. A stable token the frontend
-    maps to a label, never raw branded copy.
-    """
-
-    SAFE = "safe"
-    DEPENDS = "depends"
     AVOID = "avoid"
     UNVERIFIABLE = "unverifiable"
-    NOT_INDEXED = "not_indexed"
 
 
 class MealType(StrEnum):
@@ -143,7 +135,7 @@ class MealType(StrEnum):
 
 
 class ApprovalStatus(StrEnum):
-    """Whether a composed meal has cleared human review for the public pool.
+    """Whether a curated meal has cleared human review for the public pool.
 
     A meal is pool-eligible only once an admin moves it to ``approved``; until
     then membership cannot be read as the verified-safe signal it stands for.
@@ -157,13 +149,12 @@ class ApprovalStatus(StrEnum):
 class SaveSource(StrEnum):
     """Where a saved meal was snapshotted from.
 
-    ``CURATED`` and ``DAILY`` copies are made server-side from approved rows, so
-    they carry verified provenance; ``LOOKUP`` content arrives from the client's
-    assessed dish and never does.
+    ``CURATED`` copies are made server-side from approved rows, so they carry
+    verified provenance; ``LOOKUP`` content arrives from the client's assessed dish
+    and never does.
     """
 
     CURATED = "curated"
-    DAILY = "daily"
     LOOKUP = "lookup"
 
 

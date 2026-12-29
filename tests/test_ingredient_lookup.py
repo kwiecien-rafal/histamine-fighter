@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.enums import Compatibility, HistamineMechanism
 from app.models import HistamineIngredient
-from app.services.ingredient_lookup import LookupResult, lookup_ingredient_safety
+from app.services.ingredient_lookup import LookupResult, lookup_ingredients
 from app.services.ingredient_service import IngredientMatch, IngredientService
 
 
@@ -17,9 +17,12 @@ def _ingredient(name: str, **kwargs: object) -> HistamineIngredient:
 
 
 async def _lookup(
-    session: AsyncSession, ingredient: str, category: str | None = None
+    source: AsyncSession | IngredientService, ingredient: str, category: str | None = None
 ) -> LookupResult:
-    return await lookup_ingredient_safety(IngredientService(session), ingredient, category)
+    """One ingredient's reading, through the batched lookup."""
+    service = source if isinstance(source, IngredientService) else IngredientService(source)
+    [result] = await lookup_ingredients(service, [(ingredient, category)])
+    return result
 
 
 async def test_lookup_reports_compatibility_for_a_known_ingredient(
@@ -161,7 +164,7 @@ async def test_lookup_contains_a_category_lookup_error_as_unknown(
 
     monkeypatch.setattr(service, "find_category_candidates", _raise)
 
-    result = await lookup_ingredient_safety(service, "parmesan", "aged hard cheese")
+    result = await _lookup(service, "parmesan", category="aged hard cheese")
     assert result.found is False
     assert result.error
     assert result.candidates == []
@@ -189,12 +192,12 @@ async def test_lookup_contains_a_database_error_as_unknown(
     # comes back as "unknown" so the assessment can continue cautiously.
     service = IngredientService(session)
 
-    async def _raise(_name: str) -> Sequence[IngredientMatch]:
+    async def _raise(_names: Sequence[str]) -> dict[str, list[IngredientMatch]]:
         raise SQLAlchemyError("connection lost")
 
-    monkeypatch.setattr(service, "find_candidates", _raise)
+    monkeypatch.setattr(service, "find_candidates_many", _raise)
 
-    result = await lookup_ingredient_safety(service, "parmesan")
+    result = await _lookup(service, "parmesan")
     assert result.found is False
     assert result.error
     assert result.candidates == []

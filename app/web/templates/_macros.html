@@ -104,18 +104,6 @@
   }
 } %}
 
-{% set TRACE_KIND_LABELS = {
-  "inspiration": "Inspiration",
-  "draft": "Draft",
-  "check": "Check",
-  "search": "Search",
-  "options": "Options",
-  "reject": "Reject",
-  "submit": "Submit",
-  "verify": "Verify",
-  "judge": "Judge"
-} %}
-
 
 {% macro meal_type_label(value) -%}
   {{ MEAL_TYPE_LABELS.get(value, value) }}
@@ -236,8 +224,7 @@
 {# Provenance for an AI output: the producing model, or the hand-authored sentinel. #}
 {% macro attribution(model) -%}
   {% if model == MANUAL_MODEL %}
-    <span class="badge"
-          title="Written by an admin rather than composed by a model.">Curated by admin</span>
+    <span class="badge" title="Written by an admin rather than by a model.">Curated by admin</span>
   {% else %}
     <span class="small muted">Composed by <span class="badge">{{ model }}</span></span>
   {% endif %}
@@ -257,35 +244,16 @@
     </span>
   {% else %}
     <span class="badge badge--ok"
-          title="Composed from the curated safe index and approved by a human.">Verified</span>
+          title="Checked against the curated index and approved by a human.">Verified</span>
   {% endif %}
 {%- endmacro %}
 
 
-{# The composer's code-authored reasoning, as a disclosure rather than a paced replay. #}
-{% macro trace_details(trace) -%}
-  {% if trace %}
-    <details>
-      <summary class="small">How it was composed ({{ trace | length }} steps)</summary>
-      <ol class="small stack">
-        {% for event in trace %}
-          <li><span class="badge">{{ TRACE_KIND_LABELS.get(event.kind, event.kind) }}</span> {{ event.text }}</li>
-        {% endfor %}
-      </ol>
-    </details>
-  {% endif %}
-{%- endmacro %}
-
-
-{#
-  The full view of an approved meal, shared by the daily board and the meal detail page.
-  The name's heading level is a parameter because the two differ: it is the page's own
-  title on the detail page, and one of several cards under the board's title.
-#}
-{% macro meal_card(meal, heading="h3") -%}
+{# The full view of an approved meal. Its name is the page's own title. #}
+{% macro meal_card(meal) -%}
   <article class="card stack">
     <div class="row row--between">
-      <{{ heading }}>{{ meal.name }}</{{ heading }}>
+      <h1>{{ meal.name }}</h1>
       <span class="row">
         <span class="badge">{{ meal_type_label(meal.meal_type.value) }}</span>
         {{ safety_badge(meal.cautioned_ingredients) }}
@@ -330,9 +298,6 @@
         </ol>
       </details>
     {% endif %}
-
-    {{ trace_details(meal.trace) }}
-    {{ attribution(meal.model) }}
   </article>
 {%- endmacro %}
 

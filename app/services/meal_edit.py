@@ -1,14 +1,11 @@
-"""The admin index gate for edited meals: curated rows and daily slots alike.
+"""The admin index gate for hand-written and edited curated meals.
 
-Both edit paths re-run a submitted meal through the same ingredient index check a
-composition gets, but the policy at this boundary is deliberately looser than the
-composer's: a human is in the loop. A ``depends`` reading (moderately compatible)
-never blocks and is recorded as cautioned with the index's note, uncapped where the
-composer caps it, an ``avoid`` reading blocks once and can then be confirmed past via
-``confirm_flagged``, and the recipe prose is not scanned at all so an admin note
-like "fine in moderation" is not rejected for naming a flagged term. Only an
-unverifiable reading (the lookup itself failed) blocks unconditionally, since
-confirming it would be confirming blind.
+A ``depends`` reading (moderately compatible) never blocks and is recorded as cautioned
+with the index's note, and an ``avoid`` reading blocks once and can then be confirmed
+past via ``confirm_flagged``. The recipe prose is not scanned, so an admin note like
+"fine in moderation" is not rejected for naming a flagged term. Only an unverifiable
+reading (the lookup itself failed) blocks unconditionally, since confirming it would
+be confirming blind.
 
 Two helpers split the work: ``verify_edit`` re-derives the verdict via the shared
 ``verify_submission``; ``ensure_safe`` applies the policy and raises. The refusals are

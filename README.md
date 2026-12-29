@@ -9,7 +9,6 @@ Histamine Fighter is an AI-first web app for people struggling with histamine in
 Current main functionalities:
 
 - **Dish lookup:** Input a dish of your choosing and get a low-histamine version suggestion with detailed ingredients.
-- **Daily board:** Every day an AI Composer Agent generates four dishes for the day (breakfast, lunch, dinner, snack) from scratch.
 - **[WIP] Learn:** Static, sourced articles about histamine. Drafts, pending human accuracy review.
 - **Bring your own model:** OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama (available only for local builds), switchable per request from the in-app settings.
 
@@ -34,7 +33,7 @@ The issue at hand is that even if we know a dish ingredient is either heavy on h
 
 - **Backend.** FastAPI (async), SQLAlchemy 2, Pydantic v2. Business logic lives in a service layer with no HTTP awareness.
 - **AI layer.** LangChain chat models behind one swappable seam. Agents return typed Pydantic results. Prompts stored Markdown files.
-- **Retrieval.** Postgres with pgvector and local fastembed embeddings back meal composition.
+- **Retrieval.** Postgres with pgvector and local fastembed embeddings back meal search.
 - **Frontend.** Server-rendered Jinja2 pages with htmx for the interactive steps, served by FastAPI app.
 
 Using: Python 3.12, FastAPI, SQLAlchemy (async), Alembic, LangChain, pgvector, fastembed, Jinja2, htmx, Docker Compose, Postgres 16.
@@ -78,18 +77,12 @@ docker compose up -d --build backend
 
 ## Usage
 
-Open http://localhost:8000. Pick a provider and paste an API key in the in-app settings, or run a local Ollama model. Server-side keys in `.env` are only needed for the daily-board generation script.
+Open http://localhost:8000. Pick a provider and paste an API key in the in-app settings, or run a local Ollama model.
 
 Run the app natively instead of in Docker:
 
 ```bash
 uv run uvicorn app.main:app --reload
-```
-
-Generate a day's meal board (needs a tool-calling model configured):
-
-```bash
-uv run python -m app.scripts.generate_daily_meals
 ```
 
 After changing a model, author a migration, review it, then apply it:

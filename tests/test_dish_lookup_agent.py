@@ -1599,8 +1599,6 @@ async def _add_approved_meal(
             ingredients=ingredients or [],
             recipe=None,
             tags=[],
-            model="fake/test",
-            reasoning_trace=[],
             approval_status=approval_status,
             embedding=vector,
         )

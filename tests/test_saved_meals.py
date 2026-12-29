@@ -1,11 +1,10 @@
 """Tests for per-user saved meals: gates, snapshots, dedupe, cap, edits, and recipes.
 
 These run against the test database. The save gates mirror the public pages: only
-approved curated meals and revealed daily suggestions can be copied, and every miss
-raises the same error so ids cannot be probed.
+approved curated meals can be copied, and every miss raises the same error so ids
+cannot be probed.
 """
 
-from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -18,7 +17,7 @@ from app.embeddings import EMBEDDING_DIM
 from app.enums import ApprovalStatus, MealType, SafetyLevel, SaveSource
 from app.llm.config import LLMRequestConfig
 from app.llm.request import RequestLLM
-from app.models import CuratedMeal, DailySuggestion, SavedMeal
+from app.models import CuratedMeal, SavedMeal
 from app.models.user import User
 from app.schemas.meal import RecipeGeneration
 from app.schemas.saved import (
@@ -28,7 +27,6 @@ from app.schemas.saved import (
     SaveRequest,
 )
 from app.schemas.usage import LLMUsage
-from app.services.daily_service import DailyService
 from app.services.meal_service import MealService
 from app.services.saved_meal_service import (
     SavedMealNotFound,
@@ -53,41 +51,12 @@ async def _add_meal(
         recipe=["Peel into ribbons.", "Toss with oil and herbs."],
         tags=["fresh"],
         cautioned_ingredients=[{"name": "spinach", "note": "fresh only"}],
-        model="fake/test",
-        reasoning_trace=[{"kind": "verify", "text": "All ingredients cleared the index."}],
         approval_status=approval_status,
         embedding=_ZERO_VECTOR,
     )
     session.add(meal)
     await session.flush()
     return meal
-
-
-async def _add_suggestion(
-    session: AsyncSession,
-    *,
-    reveal_at: datetime,
-    approval_status: ApprovalStatus = ApprovalStatus.APPROVED,
-) -> DailySuggestion:
-    row = DailySuggestion(
-        suggestion_date=reveal_at.date(),
-        meal_type=MealType.BREAKFAST,
-        content={
-            "name": "Oat porridge",
-            "description": "oats with pear and maple",
-            "ingredients": [{"name": "oats", "category": "grain"}],
-            "recipe": ["Simmer the oats.", "Top with pear."],
-            "tags": ["warm"],
-            "unverified_ingredients": ["maple syrup"],
-        },
-        model="fake/test",
-        reasoning_trace=[],
-        reveal_at=reveal_at,
-        approval_status=approval_status,
-    )
-    session.add(row)
-    await session.flush()
-    return row
 
 
 def _lookup(dish: str = "Spaghetti", **overrides: object) -> SaveFromLookup:
@@ -112,7 +81,6 @@ async def _save(session: AsyncSession, user: User, payload: SaveRequest) -> tupl
         user.id,
         payload,
         meals=MealService(session, FakeEmbedder()),
-        daily=DailyService(session),
     )
 
 
@@ -140,6 +108,8 @@ async def test_save_approved_curated_meal_snapshots_it(
     assert row.cautioned_ingredients == [{"name": "spinach", "note": "fresh only"}]
     # Free-form source tags are dropped; the copy is seeded with its meal slot.
     assert row.tags == ["lunch"]
+    # The literal is what the attribution macro reads as "written by an admin".
+    assert row.model == "manual"
     assert row.verdict is None
     assert row.edited_at is None
 
@@ -165,44 +135,6 @@ async def test_save_unapproved_curated_meal_reads_as_missing(
 
     with pytest.raises(SavedMealNotFound):
         await _save(session, public_user, _reference(SaveSource.CURATED, meal.id))
-
-
-# --- saving daily suggestions -----------------------------------------------------
-
-
-async def test_save_revealed_daily_suggestion_snapshots_public_content(
-    session: AsyncSession, public_user: User
-) -> None:
-    suggestion = await _add_suggestion(session, reveal_at=datetime.now(UTC) - timedelta(hours=2))
-
-    row, _ = await _save(session, public_user, _reference(SaveSource.DAILY, suggestion.id))
-
-    assert row.name == "Oat porridge"
-    assert row.meal_type is MealType.BREAKFAST
-    assert row.tags == ["breakfast"]
-    # The review-only field never reaches the user's copy.
-    assert row.ingredients == [{"name": "oats", "category": "grain"}]
-
-
-@pytest.mark.parametrize(
-    ("reveal_in", "approval_status"),
-    [
-        (timedelta(hours=2), ApprovalStatus.APPROVED),
-        (timedelta(hours=-2), ApprovalStatus.PENDING),
-    ],
-)
-async def test_save_unpublished_daily_suggestion_reads_as_missing(
-    session: AsyncSession,
-    public_user: User,
-    reveal_in: timedelta,
-    approval_status: ApprovalStatus,
-) -> None:
-    suggestion = await _add_suggestion(
-        session, reveal_at=datetime.now(UTC) + reveal_in, approval_status=approval_status
-    )
-
-    with pytest.raises(SavedMealNotFound):
-        await _save(session, public_user, _reference(SaveSource.DAILY, suggestion.id))
 
 
 # --- saving lookup results --------------------------------------------------------
@@ -323,8 +255,8 @@ async def test_edit_marks_the_copy_user_modified(session: AsyncSession, public_u
     assert meal.name == "Courgette ribbon salad"
 
 
-def test_edit_keeps_tags_beyond_the_composer_cap() -> None:
-    # Nine vocabulary tags: past the composer's 8-tag cap, which would have silently
+def test_edit_keeps_tags_beyond_the_shared_cap() -> None:
+    # Nine vocabulary tags: past the shared 8-tag cap, which would have silently
     # dropped the last one. The closed vocabulary bounds the count instead.
     tags = ["breakfast", "lunch", "dinner", "snack", "dish_check", "pink", "red", "green", "blue"]
 
