@@ -1,17 +1,14 @@
 """The recipe agent: preparation steps for a meal whose ingredients are settled.
 
-Called on demand for a saved meal that has no recipe yet. The ingredient list
+Called on demand for a checked dish. The ingredient list
 was assessed (and possibly user-edited) before this agent runs, so the prompt
 forbids adding ingredients: an addition would bypass the index check that made
-the list trustworthy. The prompt is not trusted to hold, though — like the
-composer, code scans the drafted steps for index-avoid terms that are not on
-the list, feeds one corrective retry, and fails the generation rather than
-persist a smuggled ingredient. Draft steps are normalized through the same
-:func:`normalize_recipe` the composer and admin edits use, so a generated
-recipe can never hold more than an edited one could.
+the list trustworthy. The prompt is not trusted to hold, though: code scans the
+drafted steps for index-avoid terms that are not on the list, feeds one corrective
+retry, and fails the generation rather than show a smuggled ingredient. Draft
+steps are normalized through the same :func:`normalize_recipe` the admin edits use,
+so a generated recipe can never hold more than an edited one could.
 """
-
-from collections.abc import AsyncIterator
 
 import structlog
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -38,7 +35,7 @@ _INVOCATION_ERROR = (
 )
 _FLAGGED_ERROR = (
     "The language model kept writing a high-histamine ingredient into the steps, "
-    "so no recipe was saved. Try again."
+    "so there is no recipe to show. Try again."
 )
 
 # The single user-content region; every value is stripped against it so none
@@ -64,10 +61,6 @@ class RecipeAgent(BaseAgent):
             input_tag="<meal>",
         )
         self._user_template = load_prompt("recipe/user")
-
-    def stream(self, *args: object, **kwargs: object) -> AsyncIterator[str]:
-        # Declared, not omitted, so the streaming contract stays explicit; deferred.
-        raise NotImplementedError("Streaming recipe generation is not implemented yet.")
 
     async def run(
         self,

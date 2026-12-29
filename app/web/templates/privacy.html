@@ -5,67 +5,123 @@
 {% block content %}
   <header>
     <h1>Privacy policy</h1>
-    <p class="small muted">Last updated: July 2026</p>
+    <p class="small muted">Last updated: December 2026</p>
   </header>
 
   <section>
     <h2>The short version</h2>
     <p>
-      We store your email address if you create an account, count how much you use the free
-      AI tier, and nothing else. No names, no tracking, no ads, no selling data. One button
-      on your account page deletes the lot.
+      No visitor accounts, no tracking, no ads, no selling data. The dishes you check go to
+      the AI provider you pick, and parts of them end up in the server's logs. They are not
+      saved in the app's database.
     </p>
   </section>
 
   <section>
-    <h2>What we collect and why</h2>
+    <h2>Who runs the app</h2>
+    <p>
+      Histamine Fighter is not hosted for the public yet, so for now it only runs as a copy
+      that somebody set up themselves. Whoever runs the copy you are using controls its
+      server, its logs and its settings. This page describes what the app itself does.
+    </p>
+  </section>
+
+  <section>
+    <h2>What you type into a dish check</h2>
     <ul>
       <li>
-        <strong>Email address</strong>: your account identity, used to sign you in (magic
-        link) or matched from your Google/GitHub sign-in. Never used for marketing.
+        <strong>AI provider</strong>: the dish and its ingredients are sent to the provider
+        chosen in the AI settings, which is OpenAI, Anthropic, Google Gemini or OpenRouter.
+        The same happens when you ask for a recipe. What the provider does with them is up to
+        its own privacy policy.
       </li>
       <li>
-        <strong>Usage counters</strong>: how many free-tier AI requests your account and
-        your network address made today, kept to enforce fair daily limits. Counters
-        reference your account id and reset daily.
+        <strong>Local Ollama</strong>: with this option they go to the Ollama server that the
+        app is pointed at, usually on the same machine.
       </li>
       <li>
-        <strong>IP address</strong>: noted at signup and used for rate limiting and abuse
-        prevention (for example, limiting how many accounts one network can create per day).
+        <strong>Langfuse</strong>: this is a tool for inspecting model calls. If whoever runs
+        the app uses it, it receives the full prompts and answers, including what you typed.
+        The app looks for it on the same machine unless it is told otherwise.
+      </li>
+      <li>
+        <strong>Database</strong>: nothing you enter in a dish check is saved there.
       </li>
     </ul>
+  </section>
+
+  <section>
+    <h2>What the server logs</h2>
+    <ul>
+      <li>Your IP address and the address of each page you open.</li>
+      <li>
+        For each dish check: a tidied-up version of the dish name, the verdict, and which
+        index entries caused it. Some warnings also name ingredients.
+      </li>
+      <li>
+        In debug mode, which is on by default: the full prompts and answers, including
+        everything you typed.
+      </li>
+      <li>
+        For admin sign-ins: the email address and IP address. The app also counts attempts
+        per IP address, to slow down password guessing.
+      </li>
+    </ul>
+    <p>The app never deletes logs on its own. How long they are kept is up to whoever runs it.</p>
+  </section>
+
+  <section>
+    <h2>Your API key</h2>
+    <p>
+      Your key is kept in your browser. It is sent to the server as a request header when you
+      submit a form in the dish check, and the server uses it to call the provider. It is not
+      saved in the database.
+    </p>
+    <p>
+      The app does not log your key on purpose, but it can still end up in the logs. When a
+      provider rejects a key, its error message is logged as it is, and sent to Langfuse if
+      that is on. OpenAI's message shows the start and the last four characters of the key. In
+      debug mode, an unexpected error can also log the whole request, with the key in it.
+    </p>
+  </section>
+
+  <section>
+    <h2>What stays in your browser</h2>
+    <ul>
+      <li>
+        <strong>Local storage</strong>: your AI settings, including your API keys, and a count
+        of the model calls and tokens you have used. They stay there until you clear them.
+      </li>
+      <li>
+        <strong>Cookies</strong>: there is only one, and it keeps an admin signed in. Visitors
+        don't get any.
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Admin accounts</h2>
+    <p>
+      Only admins have accounts. The database keeps their email address, a hash of their
+      password, and which meals they approved.
+    </p>
   </section>
 
   <section>
     <h2>What we deliberately don't do</h2>
     <ul>
-      <li>No passwords. Sign-in is by email link, code, or OAuth, so there is none to leak.</li>
-      <li>No analytics or tracking cookies. The single cookie we set is your session.</li>
-      <li>
-        Your own API keys (if you bring one) stay in your browser and travel only as request
-        headers; they are never stored or logged server-side.
-      </li>
-      <li>Dish lookups and questions are not linked to your account.</li>
+      <li>No analytics or tracking cookies.</li>
+      <li>No scripts, fonts or images loaded from other companies.</li>
     </ul>
   </section>
 
   <section>
-    <h2>Third parties</h2>
+    <h2>Your rights</h2>
     <p>
-      Sign-in emails are delivered by Resend; Google or GitHub handle their own sign-in and
-      tell us only your verified email. Free-tier AI requests are processed by OpenAI without
-      your identity attached. Cloudflare fronts the site (and its Turnstile bot check
-      protects the sign-in form).
-    </p>
-  </section>
-
-  <section>
-    <h2>Your rights and deletion</h2>
-    <p>
-      You can delete your account at any time from your profile page; that removes your
-      email, account, and usage counters immediately. For anything else (GDPR access,
-      correction, complaints), open an issue on GitHub or email
-      privacy@histaminefighter.com.
+      For GDPR access, correction, or complaints, open an issue on GitHub or email
+      privacy@histaminefighter.com. GitHub issues are public, so use email for anything
+      personal. If somebody else runs the copy you are using, ask them, because we can't see
+      their server or logs.
     </p>
   </section>
 {% endblock %}

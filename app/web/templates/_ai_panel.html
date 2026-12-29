@@ -8,11 +8,6 @@
 
 {% set PROVIDER_ROWS = [
   {
-    "id": "shared",
-    "label": "Free shared tier",
-    "note": "Our model on our bill, capped per day. Needs an account, but no key of your own."
-  },
-  {
     "id": "ollama",
     "label": "Local Ollama",
     "note": "A model on your own machine. No key, no cost, and nothing leaves it."
@@ -53,7 +48,7 @@
 
     <ul class="plain-list stack">
       {% for row in PROVIDER_ROWS %}
-        {% set unavailable = (row.id == "shared" and not user) or (row.id == "ollama" and public_deployment) %}
+        {% set unavailable = row.id == "ollama" and public_deployment %}
         <li>
           <label class="check">
             <input type="radio"
@@ -64,47 +59,39 @@
           </label>
           <p class="small muted">{{ row.note }}</p>
 
-          {% if row.id == "shared" and not user %}
-            <p class="small muted"><a href="{{ url_for('web.login').path }}">Sign in</a> to use it.</p>
-          {% elif row.id == "ollama" and public_deployment %}
+          {% if unavailable %}
             <p class="small muted">Available when you run the stack yourself.</p>
           {% endif %}
 
           {# Nothing to set up for a provider this deployment cannot offer. #}
           {% if not unavailable %}
             <div class="stack" data-fields="{{ row.id }}" hidden>
-              {% if row.id == "shared" %}
-                <p class="small muted">
-                  Nothing to configure. <a href="{{ url_for('web.account').path }}">Your account</a> shows today's allowance.
-                </p>
-              {% else %}
-                {% if row.id == "ollama" %}
-                  <label class="field field--wide">
-                    <span>Base URL</span>
-                    <input type="text"
-                           data-llm="baseUrl"
-                           data-provider="ollama"
-                           placeholder="server default, e.g. http://localhost:11434" />
-                  </label>
-                {% else %}
-                  <label class="field field--wide">
-                    <span>API key</span>
-                    <input type="password"
-                           data-llm="key"
-                           data-provider="{{ row.id }}"
-                           autocomplete="off"
-                           spellcheck="false"
-                           placeholder="stays in this browser" />
-                  </label>
-                {% endif %}
+              {% if row.id == "ollama" %}
                 <label class="field field--wide">
-                  <span>Model{% if row.id == "openrouter" %} (required){% endif %}</span>
+                  <span>Base URL</span>
                   <input type="text"
-                         data-llm="model"
+                         data-llm="baseUrl"
+                         data-provider="ollama"
+                         placeholder="server default, e.g. http://localhost:11434" />
+                </label>
+              {% else %}
+                <label class="field field--wide">
+                  <span>API key</span>
+                  <input type="password"
+                         data-llm="key"
                          data-provider="{{ row.id }}"
-                         placeholder="{% if row.id == 'openrouter' %}e.g. anthropic/claude-sonnet-4{% elif DEFAULT_MODELS.get(row.id) %}provider default, e.g. {{ DEFAULT_MODELS.get(row.id) }}{% else %}server default{% endif %}" />
+                         autocomplete="off"
+                         spellcheck="false"
+                         placeholder="stays in this browser" />
                 </label>
               {% endif %}
+              <label class="field field--wide">
+                <span>Model{% if row.id == "openrouter" %} (required){% endif %}</span>
+                <input type="text"
+                       data-llm="model"
+                       data-provider="{{ row.id }}"
+                       placeholder="{% if row.id == 'openrouter' %}e.g. anthropic/claude-sonnet-4{% elif DEFAULT_MODELS.get(row.id) %}provider default, e.g. {{ DEFAULT_MODELS.get(row.id) }}{% else %}server default{% endif %}" />
+              </label>
             </div>
           {% endif %}
         </li>

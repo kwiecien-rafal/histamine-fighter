@@ -29,6 +29,13 @@ def test_blank_secret_falls_back_to_the_placeholder() -> None:
     assert Settings(_env_file=None, jwt_signing_key="   ").jwt_signing_key == DEV_JWT_SIGNING_KEY
 
 
+def test_blank_langfuse_keys_leave_tracing_off() -> None:
+    settings = Settings(_env_file=None, langfuse_public_key="", langfuse_secret_key=" ")
+
+    assert settings.langfuse_public_key is None
+    assert settings.langfuse_secret_key is None
+
+
 def test_public_deployment_rejects_the_dev_secret() -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, public_deployment=True)
@@ -70,15 +77,3 @@ def test_cookie_is_secure_only_on_a_public_deployment() -> None:
 def test_session_cookie_max_age_tracks_the_token_lifetime() -> None:
     settings = Settings(_env_file=None, access_token_expire_minutes=30)
     assert settings.session_cookie_max_age == 30 * 60
-
-
-def test_app_base_url_drops_the_trailing_slash() -> None:
-    # The value is concatenated into the magic-link URL and OAuth redirect URIs;
-    # a trailing slash would break the provider's exact-match redirect check.
-    settings = Settings(_env_file=None, app_base_url="https://histaminefighter.com/")
-    assert settings.app_base_url == "https://histaminefighter.com"
-
-
-def test_app_base_url_requires_an_http_scheme() -> None:
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, app_base_url="histaminefighter.com")

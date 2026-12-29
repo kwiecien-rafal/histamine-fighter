@@ -1,18 +1,15 @@
 """User account lookup, authentication, and creation.
 
 The auth side of the account gate: find a user by id or email, verify an admin
-password, create or reset admins for the ``create_admin`` CLI, and register
-passwordless public users once a login flow has verified their email. No HTTP
+password, and create or reset admins for the ``create_admin`` CLI. No HTTP
 concerns and no commits (the session/route layer owns the transaction).
 """
 
 import asyncio
-from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password, verify_password
@@ -101,38 +98,3 @@ class UserService:
         user.is_active = active
         log.info("admin.active_changed", email=user.email, active=active)
         return user
-
-    async def register_public_user(self, email: str, *, created_from_ip: str | None) -> User:
-        """Create a passwordless public account for an already-verified email."""
-        user = User(email=email, password_hash=None, created_from_ip=created_from_ip)
-        self._session.add(user)
-        try:
-            # Flush inside the savepoint so a unique-email collision rolls back only
-            # the insert, leaving the outer login transaction intact. It also
-            # populates the server defaults (is_active, token_version) the caller
-            # reads to gate the login and mint the session.
-            async with self._session.begin_nested():
-                await self._session.flush()
-        except IntegrityError:
-            self._session.expunge(user)
-            existing = await self.get_by_email(email)
-            if existing is None:
-                raise
-            log.info("user.register_race_adopted", user_id=str(existing.id))
-            return existing
-        log.info("user.registered", user_id=str(user.id), client=created_from_ip)
-        return user
-
-    async def record_login(self, user: User) -> None:
-        """Stamp a successful login. The caller commits."""
-        user.last_login_at = datetime.now(UTC)
-
-    async def revoke_sessions(self, user: User) -> None:
-        """Invalidate every outstanding session token for the account."""
-        user.token_version += 1
-        log.info("user.sessions_revoked", user_id=str(user.id))
-
-    async def delete(self, user: User) -> None:
-        """Hard-delete an account (GDPR erasure)."""
-        await self._session.delete(user)
-        log.info("user.deleted", user_id=str(user.id))

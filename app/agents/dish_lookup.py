@@ -1,4 +1,4 @@
-"""The flagship dish-lookup agent: propose, confirm, assess — and pivot.
+"""The flagship dish-lookup agent: propose, confirm, assess, adapt.
 
 The flow is human-in-the-loop. ``propose`` decomposes a dish into a candidate
 ingredient list from the model's own culinary knowledge; the user reviews and
@@ -12,8 +12,8 @@ a marginal ingredient ruins dishes without making anyone safer. The model
 groups same-purpose ingredients (tomato and tomato paste are one tomato base),
 tags each group's culinary role, and may answer ``omit`` or ``no_safe_swap``
 instead of forcing a swap. From those roles, code derives whether the dish
-keeps its identity; when it does not, ``alternatives`` suggests different
-dishes, each vetted only by being looked up again through this same flow.
+keeps its identity; when it does not, ``adapt`` stops before attempting a
+rewrite.
 
 The index is a *risk registry*: it records the ingredients that matter for
 histamine intolerance — mostly ones to avoid, plus some noted as well tolerated
@@ -26,15 +26,14 @@ a keep-list that would move a resolved level is ignored, so the verdict is the
 same with or without it. A swap the index flags is rejected. One it has no
 record of ships as a culinary suggestion the user re-vets by looking it up.
 
-User confirmation is what closes the enumeration gap the old tool-calling loop
-had: the index is authoritative for *scoring* ingredients, not for
-*enumerating* them, and a decomposition the model got wrong is now the user's
-to fix rather than silently trusted. One floor remains: a lookup that *errored*
-read nothing, so it is not evidence of safety — any errored lookup keeps the
-verdict at "depends" or worse.
+User confirmation is what closes the enumeration gap: the index is
+authoritative for *scoring* ingredients, not for *enumerating* them, and a
+decomposition the model got wrong is now the user's to fix rather than silently
+trusted. One floor remains: a lookup that *errored* read nothing, so it is not
+evidence of safety — any errored lookup keeps the verdict at "depends" or
+worse.
 """
 
-from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, replace
 from typing import assert_never
 
@@ -46,7 +45,6 @@ from app.agents.meal_verification import MealVerification, verify_meal
 from app.agents.prompting import load_prompt, render_prompt, strip_region_tags
 from app.enums import (
     AdaptationAction,
-    AlternativeGoal,
     CulinaryRole,
     DishIntegrity,
     HistamineMechanism,
@@ -55,16 +53,10 @@ from app.enums import (
 )
 from app.llm.errors import LLMInvocationError
 from app.llm.langchain_factory import ChatModel
-from app.models import CuratedMeal
 from app.schemas.meal import (
     MAX_ADVISORY_CHARS,
-    MAX_ALTERNATIVES,
-    MAX_CONFIRMED_INGREDIENTS,
     MAX_DESCRIPTION_CHARS,
-    MAX_DISH_CHARS,
-    MAX_DISH_STYLE_CHARS,
     MAX_INGREDIENT_CHARS,
-    MAX_PITCH_CHARS,
     MAX_REASON_CHARS,
     Adaptation,
     AdaptationDraft,
@@ -72,12 +64,8 @@ from app.schemas.meal import (
     AdaptedDishDraft,
     Advisory,
     AdvisoryDraft,
-    AlternativeDraft,
     ConfirmedIngredient,
     DisambiguationDraft,
-    DishAlternative,
-    DishAlternativesDraft,
-    DishAlternativesResponse,
     DishAssessmentResponse,
     DishExplanationDraft,
     IngredientAssessment,
@@ -85,8 +73,8 @@ from app.schemas.meal import (
     IngredientChangeDraft,
     IngredientProposalResponse,
     ProposedIngredient,
-    ProposedIngredientDraft,
     ProposedIngredients,
+    normalize_ingredients,
 )
 from app.services.ingredient_lookup import (
     COMPATIBILITY_SAFETY,
@@ -100,13 +88,9 @@ from app.services.ingredient_lookup import (
     worst_risky,
 )
 from app.services.ingredient_service import IngredientMatch, IngredientService
-from app.services.meal_service import MealService
 
 log = structlog.get_logger(__name__)
 
-# Most well-tolerated anchors to steer the alternatives prompt with — a focused
-# set that points a direction without burying the goal in a long ingredient list.
-_MAX_SAFE_ANCHORS = 9
 _INVOCATION_ERROR = (
     "The language model failed to complete the dish lookup. "
     "If you selected a custom model, make sure it supports structured output."
@@ -118,8 +102,8 @@ _NO_SAFE_SWAP_REASON = "No replacement we could verify keeps this dish intact."
 # The role an entry takes when the model gave no usable one — a garbled role
 # string, or an ingredient it never mentioned at all. Deliberately not CORE:
 # only the model's *explicit* "core" may cost a dish its identity (see
-# _integrity), so a code-chosen default never flips the result to "find another
-# dish" on the strength of the model's forgetfulness alone.
+# _integrity), so a code-chosen default never turns the result into a dead end
+# on the strength of the model's forgetfulness alone.
 _UNCERTAIN_ROLE = CulinaryRole.SUPPORTING
 
 # Each prompt's full set of region tags. Every user-supplied value is stripped
@@ -133,14 +117,13 @@ _SYNTHESIS_TAGS = (
     "avoid_ingredients",
     "watch_ingredients",
 )
-_ALTERNATIVES_TAGS = ("dish_text", "excluded_ingredients", "safe_anchors", "already_suggested")
 _DISAMBIGUATE_TAGS = ("dish_text", "ingredients")
 _ADAPT_TAGS = ("dish_text", "original_ingredients", "problems", "feedback")
 
 # How many times the rewrite may be sent back before the attempt is abandoned. Two
 # is deliberate: the first list is the model's real answer and the second is it
 # acting on named blockers, while a third mostly buys latency on a request a person
-# is waiting through. Giving up is not a dead end — the alternatives pivot follows.
+# is waiting through. Giving up is not a dead end — the result page offers a retry.
 _MAX_ADAPT_ROUNDS = 2
 
 # Stands in for a removal the model listed no reason for, and for an original
@@ -150,18 +133,6 @@ _NO_INGREDIENTS_FEEDBACK = (
     "Your last answer listed no usable ingredients. Return the new version's complete "
     "ingredient list, one ingredient per entry."
 )
-
-
-def _goal_line(goal: AlternativeGoal) -> str:
-    """The code-owned prompt line for a goal; the enum value is never interpolated."""
-    match goal:
-        case AlternativeGoal.ANY_MEAL:
-            return "Suggest any satisfying meals; they need not resemble the original dish."
-        case AlternativeGoal.SAME_STYLE:
-            return "Suggest dishes in the same style and format as the original."
-        case AlternativeGoal.SIMILAR_FLAVOURS:
-            return "Suggest dishes with a similar flavour profile, even in a different format."
-    assert_never(goal)
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,32 +212,6 @@ def _format_candidates(lookups: list[LookupResult]) -> str:
 
 def _clipped(value: str, limit: int = MAX_INGREDIENT_CHARS) -> str:
     return value.strip()[:limit].rstrip()
-
-
-def _clipped_pitch(value: str, limit: int = MAX_PITCH_CHARS) -> str:
-    """Clip a pitch on a word boundary, marking a real cut with an ellipsis."""
-    text = value.strip()
-    if len(text) <= limit:
-        return text
-    head = text[: limit - 1].rstrip()
-    boundary = head.rsplit(" ", 1)[0] if " " in head else head
-    return f"{boundary.rstrip()}…"
-
-
-def _normalized(items: list[ProposedIngredientDraft]) -> list[ProposedIngredient]:
-    """Degrade the model's draft items into valid response items."""
-    kept: list[ProposedIngredient] = []
-    seen: set[str] = set()
-    for item in items:
-        name = _clipped(item.name)
-        if not name or name.casefold() in seen:
-            continue
-        seen.add(name.casefold())
-        category = _clipped(item.category) if item.category else ""
-        kept.append(ProposedIngredient(name=name, category=category or None))
-        if len(kept) == MAX_CONFIRMED_INGREDIENTS:
-            break
-    return kept
 
 
 def _ingredient_assessment(name: str, lookup: LookupResult) -> IngredientAssessment:
@@ -411,46 +356,6 @@ def _normalized_advisories(
     ]
 
 
-def _verified_alternatives(meals: list[CuratedMeal]) -> list[DishAlternative]:
-    """Approved-pool meals as verified suggestions; the description is the pitch."""
-    kept: list[DishAlternative] = []
-    for meal in meals:
-        name = _clipped(meal.name, MAX_DISH_CHARS)
-        if not name:
-            continue
-        kept.append(
-            DishAlternative(name=name, pitch=_clipped_pitch(meal.description), source="verified")
-        )
-    return kept
-
-
-def _generated_alternatives(items: list[AlternativeDraft]) -> list[DishAlternative]:
-    """The model's fresh ideas, clipped; blanks dropped."""
-    kept: list[DishAlternative] = []
-    for item in items:
-        name = _clipped(item.name, MAX_DISH_CHARS)
-        if not name:
-            continue
-        kept.append(
-            DishAlternative(name=name, pitch=_clipped_pitch(item.pitch), source="generated")
-        )
-    return kept
-
-
-def _take_alternatives(
-    kept: list[DishAlternative], seen: set[str], items: Iterable[DishAlternative]
-) -> None:
-    """Append items new by casefolded name into ``kept``, up to MAX_ALTERNATIVES."""
-    for item in items:
-        if len(kept) == MAX_ALTERNATIVES:
-            return
-        key = item.name.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        kept.append(item)
-
-
 def _format_problems(adaptations: list[Adaptation]) -> str:
     """The grounded adaptations as labelled lines for the rewrite prompt."""
     lines: list[str] = []
@@ -537,12 +442,9 @@ class DishLookupAgent(BaseAgent):
 
     _invocation_error = _INVOCATION_ERROR
 
-    def __init__(
-        self, chat: ChatModel, service: IngredientService, meal_service: MealService
-    ) -> None:
+    def __init__(self, chat: ChatModel, service: IngredientService) -> None:
         super().__init__(chat)
         self._service = service
-        self._meal_service = meal_service
         self._propose_prompt = render_prompt(
             load_prompt("dish_lookup/propose_system"),
             "dish_lookup/propose_system",
@@ -555,12 +457,6 @@ class DishLookupAgent(BaseAgent):
             input_tag="<dish_text>",
         )
         self._synthesis_user_template = load_prompt("dish_lookup/synthesis_user")
-        self._alternatives_prompt = render_prompt(
-            load_prompt("dish_lookup/alternatives_system"),
-            "dish_lookup/alternatives_system",
-            input_tag="<dish_text>",
-        )
-        self._alternatives_user_template = load_prompt("dish_lookup/alternatives_user")
         self._disambiguate_prompt = render_prompt(
             load_prompt("dish_lookup/disambiguate_system"),
             "dish_lookup/disambiguate_system",
@@ -573,10 +469,6 @@ class DishLookupAgent(BaseAgent):
             input_tag="<dish_text>",
         )
         self._adapt_user_template = load_prompt("dish_lookup/adapt_user")
-
-    def stream(self, dish: str) -> AsyncIterator[str]:
-        # Declared, not omitted, so the streaming contract stays explicit; deferred.
-        raise NotImplementedError("Streaming dish lookup is not implemented yet.")
 
     async def propose(self, dish: str) -> IngredientProposalResponse:
         """Decompose the dish into the ingredient list the user will confirm."""
@@ -594,7 +486,9 @@ class DishLookupAgent(BaseAgent):
         log.debug("dish_lookup.propose_request", messages=loggable_messages(messages))
         proposal = await self._structured_invoke(ProposedIngredients, messages, step="propose")
         log.debug("dish_lookup.propose_reply", proposal=proposal.model_dump())
-        ingredients = _normalized(proposal.ingredients)
+        ingredients = normalize_ingredients(
+            (item.name, item.category) for item in proposal.ingredients
+        )
         # Either signal means unrecognized: the explicit flag, or a list that
         # normalized to nothing (a model ignoring the flag still returns junk-free).
         recognized = proposal.recognized and bool(ingredients)
@@ -690,7 +584,6 @@ class DishLookupAgent(BaseAgent):
         )
         return DishAssessmentResponse(
             dish=draft.dish,
-            dish_style=_clipped(draft.dish_style, MAX_DISH_STYLE_CHARS) or None,
             verdict=verdict,
             explanation=draft.explanation,
             adaptations=adaptations,
@@ -920,7 +813,9 @@ class DishLookupAgent(BaseAgent):
         blocked: list[str] = []
         for attempt in range(_MAX_ADAPT_ROUNDS):
             draft = await self._draft_adaptation(dish, ingredients, assessment, feedback)
-            proposed = _normalized(draft.ingredients)
+            proposed = normalize_ingredients(
+                (item.name, item.category) for item in draft.ingredients
+            )
             if not proposed:
                 log.warning("dish_lookup.adapt_empty", attempt=attempt, model=self.model_name)
                 feedback, blocked = _NO_INGREDIENTS_FEEDBACK, []
@@ -1003,7 +898,6 @@ class DishLookupAgent(BaseAgent):
             model=self.model_name,
         )
         return AdaptedDish(
-            dish=assessment.dish,
             name=assessment.dish,
             outcome=RewriteOutcome.ADAPTED,
             explanation=_clipped(draft.explanation, MAX_DESCRIPTION_CHARS),
@@ -1021,7 +915,6 @@ class DishLookupAgent(BaseAgent):
     ) -> AdaptedDish:
         """The dish as it stands, when the index flags nothing avoid-level to replace."""
         return AdaptedDish(
-            dish=assessment.dish,
             name=assessment.dish,
             outcome=RewriteOutcome.UNCHANGED,
             explanation=assessment.explanation,
@@ -1049,7 +942,6 @@ class DishLookupAgent(BaseAgent):
         else:
             explanation = "We could not put together a version of this dish that clears the index."
         return AdaptedDish(
-            dish=assessment.dish,
             name=assessment.dish,
             outcome=outcome,
             explanation=explanation,
@@ -1058,198 +950,3 @@ class DishLookupAgent(BaseAgent):
             model=self.model_name if outcome is RewriteOutcome.EXHAUSTED else "",
             usage=self._collect_usage(),
         )
-
-    async def _safe_anchors(
-        self, avoid_ingredients: list[str], prefer_ingredients: list[str]
-    ) -> list[str]:
-        """Well-tolerated ingredients to steer the suggestions toward."""
-        excluded = {name.casefold() for name in avoid_ingredients}
-        seen: set[str] = set()
-        anchors: list[str] = []
-
-        def take(names: Iterable[str]) -> bool:
-            """Add names up to the cap; return True once the cap is reached."""
-            for name in names:
-                key = name.casefold()
-                if key in excluded or key in seen:
-                    continue
-                seen.add(key)
-                anchors.append(name)
-                if len(anchors) == _MAX_SAFE_ANCHORS:
-                    return True
-            return False
-
-        # Category swaps are queried only when the dish's safe parts did not fill
-        # the cap, so a well-anchored dish does no extra DB work.
-        if not take(prefer_ingredients):
-            for category in await self._avoid_categories(avoid_ingredients):
-                substitutes = await self._service.find_substitutes(category, limit=SUBSTITUTE_LIMIT)
-                if take(sub.name for sub in substitutes):
-                    break
-
-        log.debug(
-            "dish_lookup.safe_anchors",
-            avoid=len(avoid_ingredients),
-            preferred=len(prefer_ingredients),
-            anchors=len(anchors),
-        )
-        return anchors
-
-    async def _avoid_categories(self, avoid_ingredients: list[str]) -> list[str]:
-        """Each excluded ingredient's index category, best match only, deduped."""
-        matches_by_name = await self._service.find_candidates_many(avoid_ingredients)
-        categories: list[str] = []
-        seen: set[str] = set()
-        for name in avoid_ingredients:
-            matches = matches_by_name[name]
-            if not matches:
-                continue
-            category = matches[0].ingredient.category
-            if category and category.casefold() not in seen:
-                seen.add(category.casefold())
-                categories.append(category)
-        return categories
-
-    async def alternatives(
-        self,
-        dish: str,
-        goal: AlternativeGoal,
-        avoid_ingredients: list[str],
-        prefer_ingredients: list[str] | None = None,
-    ) -> DishAlternativesResponse:
-        """Suggest different dishes once this one cannot keep its identity."""
-        self._begin_usage()
-        prefer = prefer_ingredients or []
-        # similar_flavours queries the pool by the safe anchors, so they are needed
-        # before retrieval. The other goals only use them to steer generation, so
-        # defer that DB work and skip it entirely when the pool fills the count.
-        anchors = (
-            await self._safe_anchors(avoid_ingredients, prefer)
-            if goal is AlternativeGoal.SIMILAR_FLAVOURS
-            else []
-        )
-        # The verified tier is additive: a DB blip or embedder fault while retrieving
-        # or re-grading must not sink a response the generation tier can still serve,
-        # so it degrades to an empty pool. A ValueError is the meal service's
-        # deliberate caller-bug signal (bad k, over-long query) and surfaces rather
-        # than masquerading as an empty pool.
-        try:
-            picks = await self._verified_picks(goal, dish, anchors, avoid_ingredients)
-            verified = _verified_alternatives(await self._still_safe(picks))
-        except ValueError:
-            raise
-        except Exception:
-            log.warning("dish_lookup.alternatives.retrieval_failed", goal=goal.value, exc_info=True)
-            verified = []
-
-        # Fill verified first, deduped against the dish and each other, then gate on
-        # the kept count: two pool meals sharing a name (or one echoing the dish)
-        # collapse to one slot here, so generation still runs to top the list up
-        # rather than the response silently coming back short.
-        seen = {dish.strip().casefold()}
-        suggestions: list[DishAlternative] = []
-        _take_alternatives(suggestions, seen, verified)
-        generated: list[DishAlternative] = []
-        if len(suggestions) < MAX_ALTERNATIVES:
-            if goal is not AlternativeGoal.SIMILAR_FLAVOURS:
-                anchors = await self._safe_anchors(avoid_ingredients, prefer)
-            already_chosen = [pick.name for pick in suggestions]
-            generated = await self._generate_alternatives(
-                dish,
-                goal,
-                anchors,
-                avoid_ingredients,
-                already_chosen,
-                MAX_ALTERNATIVES - len(suggestions),
-            )
-            _take_alternatives(suggestions, seen, generated)
-        # Counts and the goal enum only: this always-on line carries no user content.
-        log.info(
-            "dish_lookup.alternatives",
-            goal=goal.value,
-            verified=len(verified),
-            generated=len(generated),
-            kept=len(suggestions),
-            model=self._chat.model_name,
-        )
-        return DishAlternativesResponse(
-            dish=dish,
-            goal=goal,
-            alternatives=suggestions,
-            model=self._chat.model_name,
-            usage=self._collect_usage(),
-        )
-
-    async def _verified_picks(
-        self, goal: AlternativeGoal, dish: str, anchors: list[str], avoid_ingredients: list[str]
-    ) -> list[CuratedMeal]:
-        """Retrieve approved-pool meals for the goal; the goal picks the query axis."""
-        match goal:
-            case AlternativeGoal.SAME_STYLE:
-                matches = await self._meal_service.search(
-                    dish, k=MAX_ALTERNATIVES, exclude=avoid_ingredients
-                )
-                return [match.meal for match in matches]
-            case AlternativeGoal.SIMILAR_FLAVOURS:
-                # No anchors means no flavour query, so search returns nothing and
-                # the generation tier fills in.
-                matches = await self._meal_service.search(
-                    " ".join(anchors), k=MAX_ALTERNATIVES, exclude=avoid_ingredients
-                )
-                return [match.meal for match in matches]
-            case AlternativeGoal.ANY_MEAL:
-                return await self._meal_service.random_sample(
-                    k=MAX_ALTERNATIVES, exclude=avoid_ingredients
-                )
-        assert_never(goal)
-
-    async def _still_safe(self, meals: list[CuratedMeal]) -> list[CuratedMeal]:
-        """Keep only pool meals that still ground to safe against the live index."""
-        kept: list[CuratedMeal] = []
-        for meal in meals:
-            items = [
-                (ingredient.get("name", ""), ingredient.get("category"))
-                for ingredient in meal.ingredients
-            ]
-            lookups = await lookup_ingredients(self._service, items)
-            if grounded_verdict(lookups) is SafetyLevel.SAFE:
-                kept.append(meal)
-        return kept
-
-    async def _generate_alternatives(
-        self,
-        dish: str,
-        goal: AlternativeGoal,
-        anchors: list[str],
-        avoid_ingredients: list[str],
-        already_chosen: list[str],
-        count: int,
-    ) -> list[DishAlternative]:
-        """Generate fresh dish ideas grounded in the safe anchors (one model call)."""
-        messages: list[BaseMessage] = [
-            SystemMessage(self._alternatives_prompt),
-            HumanMessage(
-                render_prompt(
-                    self._alternatives_user_template,
-                    "dish_lookup/alternatives_user",
-                    # The dish and the ingredient names are direct user input; the
-                    # goal and count lines are code-owned. The anchors and the
-                    # already-chosen names are curated DB values but are stripped too
-                    # (defence in depth, harmless for real names), and every region
-                    # tag stays in the strip set so user input can forge none of these
-                    # sections. An empty region renders empty; the prompt handles that.
-                    dish=strip_region_tags(dish, _ALTERNATIVES_TAGS),
-                    excluded=strip_region_tags(", ".join(avoid_ingredients), _ALTERNATIVES_TAGS),
-                    safe_anchors=strip_region_tags(", ".join(anchors), _ALTERNATIVES_TAGS),
-                    already_suggested=strip_region_tags(
-                        ", ".join(already_chosen), _ALTERNATIVES_TAGS
-                    ),
-                    goal_line=_goal_line(goal),
-                    count_line=f"Suggest up to {count} alternative{'s' if count != 1 else ''}.",
-                )
-            ),
-        ]
-        log.debug("dish_lookup.alternatives_request", messages=loggable_messages(messages))
-        draft = await self._structured_invoke(DishAlternativesDraft, messages, step="alternatives")
-        log.debug("dish_lookup.alternatives_reply", draft=draft.model_dump())
-        return _generated_alternatives(draft.alternatives)

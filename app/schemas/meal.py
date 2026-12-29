@@ -6,14 +6,12 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 
 from app.enums import (
     AdaptationAction,
-    AlternativeGoal,
     CulinaryRole,
     DishIntegrity,
     HistamineMechanism,
     MealType,
     RewriteOutcome,
     SafetyLevel,
-    TraceReading,
 )
 from app.schemas.usage import LLMUsage
 
@@ -24,23 +22,13 @@ MAX_CONFIRMED_INGREDIENTS = 30
 # name is never rejected downstream.
 MAX_INGREDIENT_CHARS = 80
 MAX_DISH_CHARS = 200
-# Composed-meal caps, shared by the composer's normalization and the admin edit
-# schemas so an edit can never store a meal the composer would not produce.
+# Caps on a meal's text fields, shared by the recipe agent and the admin edit schemas.
 MAX_DESCRIPTION_CHARS = 1000
 MAX_RECIPE_STEPS = 20
 MAX_TAGS = 8
 MAX_TAG_CHARS = 40
 MAX_REASON_CHARS = 240
 MAX_ADVISORY_CHARS = 200
-# An alternative's pitch; its name shares MAX_DISH_CHARS so a suggestion always
-# fits back into DishLookupRequest when the user picks it. The alternatives
-# prompt's inputs are free text, so these output-side caps — not the prompt — are
-# the load-bearing bound on suggestion length and count; the agent clips to them.
-MAX_PITCH_CHARS = 200
-MAX_ALTERNATIVES = 3
-# The short "format and character" descriptor the synthesis step writes, used
-# by the frontend to make the alternatives goal buttons specific.
-MAX_DISH_STYLE_CHARS = 60
 
 
 class DishLookupRequest(BaseModel):
@@ -83,19 +71,13 @@ class ProposedIngredient(BaseModel):
     category: str | None = Field(default=None, max_length=MAX_INGREDIENT_CHARS)
 
 
-# The composer (on submit) and the admin edit schemas share these so a composed meal and
-# an edited one are shaped by one set of rules. Both truncate rather than reject, so a
-# freshly composed meal always round-trips back through an edit unchanged.
+# Shared by the agents and the admin edit schemas, so every meal is shaped by one set of
+# rules. They truncate rather than reject.
 
 
 def normalize_dish_text(value: str, *, max_chars: int) -> str:
     """Strip a free-text meal field and cap its length."""
     return value.strip()[:max_chars].rstrip()
-
-
-def lookup_source_key(dish: str) -> str:
-    """The canonical key for a dish name, derived server-side."""
-    return normalize_dish_text(dish, max_chars=MAX_DISH_CHARS).casefold()
 
 
 def normalize_ingredients(items: Iterable[tuple[str, str | None]]) -> list[ProposedIngredient]:
@@ -167,11 +149,6 @@ class IngredientProposalResponse(BaseModel):
     )
     ingredients: list[ProposedIngredient]
     model: str = Field(description="Which model proposed the ingredients.")
-    cached: bool = Field(
-        default=False,
-        description="True when served from the lookup cache; usage is then zero "
-        "and `model` names the model that produced the original proposal.",
-    )
     usage: LLMUsage = Field(description="Token usage of the model call behind this response.")
 
 
@@ -306,11 +283,6 @@ class DishExplanationDraft(BaseModel):
     """
 
     dish: str = Field(description="The dish found in the user's message.")
-    dish_style: str = Field(
-        default="",
-        description="3-6 plain words for the dish's format and character, e.g. "
-        "'hearty tomato pasta dish'. Empty when no dish was recognisable.",
-    )
     explanation: str = Field(description="Short reason for the verdict.")
     adaptations: list[AdaptationDraft] = Field(
         default_factory=list,
@@ -384,9 +356,9 @@ class CautionedIngredient(BaseModel):
 
 
 class LookupRecipeRequest(BaseModel):
-    """Recipe request for an assessed dish the user has not saved.
+    """Recipe request for an assessed dish.
 
-    Client-asserted like a lookup save: the fields only shape the recipe text,
+    Client-asserted: the fields only shape the recipe text,
     and the agent still scans the drafted steps against the live index. The
     advisories are the assessment's own depends-level notes echoed back, so the
     steps can honour guidance like "fresh only".
@@ -403,7 +375,7 @@ class LookupRecipeRequest(BaseModel):
     @classmethod
     def _normalize_description(cls, value: object) -> object:
         # Truncate, don't reject: the client echoes model prose whose length it
-        # does not control (same treatment as a lookup save's description).
+        # does not control.
         if not isinstance(value, str):
             return value
         return normalize_dish_text(value, max_chars=MAX_DESCRIPTION_CHARS)
@@ -413,13 +385,6 @@ class DishAssessmentResponse(BaseModel):
     """The assessed dish: code-derived verdict and integrity, grounded prose."""
 
     dish: str = Field(description="The dish found in the user's message.")
-    dish_style: str | None = Field(
-        default=None,
-        max_length=MAX_DISH_STYLE_CHARS,
-        description="Short model-written descriptor of the dish's format and "
-        "character ('hearty tomato pasta dish'); presentation only, never part "
-        "of the verdict.",
-    )
     verdict: SafetyLevel = Field(description="Overall histamine safety of the dish.")
     explanation: str = Field(description="Short reason for the verdict.")
     adaptations: list[Adaptation] = Field(
@@ -438,86 +403,7 @@ class DishAssessmentResponse(BaseModel):
         description="One index reading per confirmed ingredient."
     )
     model: str = Field(description="Which model produced the explanation.")
-    cached: bool = Field(
-        default=False,
-        description="True when served from the lookup cache after the verdict "
-        "re-grounded identically against the live index; usage is then zero.",
-    )
     usage: LLMUsage = Field(description="Token usage of the model call(s) behind this response.")
-
-
-_BoundedIngredientName = Annotated[
-    str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_INGREDIENT_CHARS),
-]
-
-
-class DishAlternativesRequest(BaseModel):
-    """Ask for different dishes once the looked-up one cannot keep its identity.
-
-    Repeated names in either list are deduped case-insensitively, first spelling
-    wins, so a client cannot fill the prompt with copies of one ingredient.
-    """
-
-    dish: str = Field(min_length=1, max_length=MAX_DISH_CHARS)
-    goal: AlternativeGoal
-    avoid_ingredients: list[_BoundedIngredientName] = Field(
-        min_length=1, max_length=MAX_CONFIRMED_INGREDIENTS
-    )
-    # The looked-up dish's own safe ingredients, used only to anchor suggestions
-    # toward what already worked. Optional, and never touches a verdict.
-    prefer_ingredients: list[_BoundedIngredientName] = Field(
-        default_factory=list, max_length=MAX_CONFIRMED_INGREDIENTS
-    )
-
-    @field_validator("avoid_ingredients", "prefer_ingredients", mode="after")
-    @classmethod
-    def _dedupe_names(cls, value: list[str]) -> list[str]:
-        seen: set[str] = set()
-        kept: list[str] = []
-        for name in value:
-            if name.casefold() not in seen:
-                seen.add(name.casefold())
-                kept.append(name)
-        return kept
-
-
-class AlternativeDraft(BaseModel):
-    """One suggestion as the model drafts it; normalized into :class:`DishAlternative`."""
-
-    name: str = Field(default="", description="A real, commonly recognized dish name.")
-    pitch: str = Field(default="", description="One line of culinary appeal. No safety claims.")
-
-
-class DishAlternativesDraft(BaseModel):
-    """Structured output of the alternatives call: the drafted suggestions and nothing else."""
-
-    alternatives: list[AlternativeDraft] = Field(default_factory=list)
-
-
-class DishAlternative(BaseModel):
-    """One suggested dish; its name fits :class:`DishLookupRequest` for re-lookup.
-
-    ``source`` is a neutral domain value, not branded copy:
-    ``verified`` is a member of the approved pool (code-verified and admin-approved,
-    so the claim is sound), ``generated`` is a fresh idea the user re-vets on click.
-    It defaults to ``generated`` so a caller that does not set it makes no safety
-    claim.
-    """
-
-    name: str = Field(min_length=1, max_length=MAX_DISH_CHARS)
-    pitch: str = Field(max_length=MAX_PITCH_CHARS)
-    source: Literal["verified", "generated"] = "generated"
-
-
-class DishAlternativesResponse(BaseModel):
-    """Alternative dish ideas; each is only vetted once the user looks it up."""
-
-    dish: str = Field(description="The dish the alternatives stand in for.")
-    goal: AlternativeGoal = Field(description="The goal the suggestions were made for.")
-    alternatives: list[DishAlternative] = Field(max_length=MAX_ALTERNATIVES)
-    model: str = Field(description="Which model suggested the alternatives.")
-    usage: LLMUsage = Field(description="Token usage of the model call behind this response.")
 
 
 class DishRewriteRequest(BaseModel):
@@ -526,7 +412,7 @@ class DishRewriteRequest(BaseModel):
     Deliberately the same shape as :class:`DishAssessmentRequest`: the rewrite is
     always assessed first, so the caller states the dish and what is in it and
     nothing else. An assessment is never accepted from the client — it is
-    recomputed (and cache-served) from these two fields, so a rewrite can never be
+    recomputed from these two fields, so a rewrite can never be
     steered by a verdict the caller made up.
     """
 
@@ -593,7 +479,6 @@ class AdaptedDish(BaseModel):
     rewrite loop verifies before an outcome of ``adapted`` is possible.
     """
 
-    dish: str = Field(description="The dish the visitor asked about.")
     name: str = Field(description="The dish the visitor named; code-set, never model-written.")
     outcome: RewriteOutcome = Field(description="How the attempt ended.")
     explanation: str = Field(description="Short reason for what came back.")
@@ -617,59 +502,33 @@ class AdaptedDish(BaseModel):
         description="Why no version exists: the ingredients nothing could replace.",
     )
     model: str = Field(description="Which model wrote the version.")
-    cached: bool = Field(
-        default=False,
-        description="True when served from the rewrite cache after re-grounding identically.",
-    )
     usage: LLMUsage = Field(description="Token usage of the model call(s) behind this response.")
 
 
-# --- Composer: the agentic meal-composition loop --------------------------------
+class PublicMealCard(BaseModel):
+    """One approved meal as the browse *list* serves it: a lean summary, not the meal.
 
-
-TraceKind = Literal[
-    "inspiration", "draft", "check", "search", "options", "reject", "submit", "verify", "judge"
-]
-
-# ``draft`` is the model's own prose; it stays in the stored trace and the admin
-# views but is filtered out of the public board, where only code-authored steps show.
-MODEL_AUTHORED_TRACE_KINDS: frozenset[TraceKind] = frozenset({"draft"})
-
-
-class TraceEvent(BaseModel):
-    """One authored step of the composer's reasoning, for the showcase replay.
-
-    Written for a human watching the agent think, not raw tool JSON: ``text`` is a
-    plain-language line and ``kind`` drives the animation's styling. The ``reject``
-    events ("parmesan is avoid, dropping it") are the demo payoff. ``compatibility``
-    is the stable reading token the frontend maps to a label, set only on the steps
-    that read one ingredient.
+    The list ships no ingredients or recipe, so a page of many meals stays small; the
+    full detail loads from ``/meals/{id}`` on click. The ``id`` is the stable key and
+    the deep link to that detail.
     """
 
-    kind: TraceKind
-    text: str
-    ingredient: str | None = None
-    compatibility: TraceReading | None = None
-
-
-def public_trace(events: Iterable[TraceEvent]) -> list[TraceEvent]:
-    """The replayable trace with the model's own prose dropped."""
-    return [event for event in events if event.kind not in MODEL_AUTHORED_TRACE_KINDS]
-
-
-class PublicMealView(BaseModel):
-    """The full public view of a composed meal, shared by every surface that shows one.
-
-    The daily board card and the curated browse detail are the same shape, so they
-    share this base rather than drifting apart. The ``trace`` is filtered to
-    code-authored steps (the model's prose never reaches a visitor); ``model`` is
-    per-card so attribution stays truthful when a board mixes models. No verdict
-    field travels: membership in the approved pool is the safety signal, and the
-    client derives its dish badge from ``cautioned_ingredients`` being non-empty.
-    """
-
+    id: UUID
     meal_type: MealType
-    model: str = Field(description="Which model composed this meal.")
+    name: str
+    description: str
+    tags: list[str]
+
+
+class PublicMealDetail(BaseModel):
+    """One approved meal in full.
+
+    No verdict field travels: membership in the approved pool is the safety signal, and
+    the page derives its dish badge from ``cautioned_ingredients`` being non-empty.
+    """
+
+    id: UUID
+    meal_type: MealType
     name: str
     description: str
     ingredients: list[ProposedIngredient]
@@ -680,206 +539,3 @@ class PublicMealView(BaseModel):
         description="Moderately compatible ingredients kept in the meal, with the "
         "index's moderation note for each.",
     )
-    trace: list[TraceEvent]
-
-
-class PublicMealCard(BaseModel):
-    """One approved meal as the browse *list* serves it: a lean summary, not the meal.
-
-    The list ships no ingredients, recipe, or trace, only whether a recipe and a
-    replayable trace exist (``has_recipe`` / ``has_trace``), so a page of many meals
-    stays small; the full detail loads from ``GET /api/v1/meals/{id}`` on click. The
-    ``id`` is the stable key and the deep link to that detail.
-    """
-
-    id: UUID
-    meal_type: MealType
-    model: str
-    name: str
-    description: str
-    tags: list[str]
-    has_recipe: bool
-    has_trace: bool
-
-
-class PublicMealDetail(PublicMealView):
-    """One approved meal in full: the deep-linked detail with recipe and replay trace."""
-
-    id: UUID
-
-
-class PublicMealPage(BaseModel):
-    """One page of the browse plus the total approved count, so the client can page."""
-
-    items: list[PublicMealCard]
-    total: int
-
-
-class ComposedMealCard(BaseModel):
-    """A composed meal without its trace: the public card and the streamed result.
-
-    No per-meal verdict travels here: nothing the index flags as avoid survived (or
-    the meal was never returned), so safety is carried by construction plus admin
-    approval, not a field. ``unverified_ingredients`` are the ones absent from the
-    index, accepted by the automated gate but surfaced so the reviewing admin
-    closes that gap with eyes open rather than the gate hiding it.
-    ``cautioned_ingredients`` are the moderately compatible ones the composer kept
-    within its cap, each carrying the index's moderation note.
-    """
-
-    name: str
-    meal_type: MealType
-    description: str
-    ingredients: list[ProposedIngredient]
-    recipe: list[str] | None
-    tags: list[str]
-    unverified_ingredients: list[str] = Field(default_factory=list)
-    cautioned_ingredients: list[CautionedIngredient] = Field(default_factory=list)
-    model: str
-    usage: LLMUsage = Field(
-        default_factory=LLMUsage,
-        description="Token usage of every model call the composition took.",
-    )
-
-    @classmethod
-    def from_meal(cls, meal: "ComposedMeal") -> "ComposedMealCard":
-        """The card view of a composed meal, dropping the reasoning trace."""
-        return cls(**meal.model_dump(exclude={"reasoning_trace"}))
-
-
-class ComposedMeal(ComposedMealCard):
-    """The full composed meal, carrying the reasoning trace persisted by the batch."""
-
-    reasoning_trace: list[TraceEvent]
-
-
-class TraceStreamItem(BaseModel):
-    """One reasoning step on the live composer stream, tagged for the consumer."""
-
-    type: Literal["trace"] = "trace"
-    event: TraceEvent
-
-
-class MealStreamItem(BaseModel):
-    """The terminal item on the live stream: the finished meal, without its trace.
-
-    The consumer assembled the trace from the ``trace`` items already, so the meal
-    rides without it rather than re-sending every step.
-    """
-
-    type: Literal["meal"] = "meal"
-    meal: ComposedMealCard
-
-    @classmethod
-    def of(cls, meal: ComposedMeal) -> "MealStreamItem":
-        return cls(meal=ComposedMealCard.from_meal(meal))
-
-
-class SavedEvent(BaseModel):
-    """The terminal frame on a saving compose stream: the persisted row's id."""
-
-    id: UUID
-
-
-class SlotStartEvent(BaseModel):
-    """Announces the board slot about to compose; the client clears its live log on it."""
-
-    meal_type: MealType
-    index: int
-    total: int
-
-
-class BoardSummaryEvent(BaseModel):
-    """The terminal frame of a board run: how each of the date's slots ended up.
-
-    ``skipped`` are the slots already holding a pending or approved suggestion, which
-    a board run never replaces.
-    """
-
-    composed: list[MealType]
-    failed: list[MealType]
-    skipped: list[MealType]
-
-
-class LookupIngredientSafety(BaseModel):
-    """Look up one ingredient's histamine compatibility in the curated index."""
-
-    ingredient: str = Field(
-        description="A single ingredient name like 'parmesan', not a phrase or dish."
-    )
-    category: str | None = Field(
-        default=None,
-        description="Optional food-group and preparation descriptor for the fallback, "
-        "e.g. 'aged hard cheese'.",
-    )
-
-
-class FindSafeIngredients(BaseModel):
-    """List well-tolerated ingredients in a food category, as safe building blocks."""
-
-    category: str = Field(
-        description="A food-group and preparation descriptor, e.g. 'fresh vegetable'."
-    )
-
-
-class SearchCuratedMeals(BaseModel):
-    """Search already-approved meals for inspiration and to avoid near-duplicates."""
-
-    query: str = Field(
-        description="A dish idea or flavour description to find similar approved meals."
-    )
-    meal_type: MealType | None = Field(
-        default=None, description="Optionally restrict the search to one meal type."
-    )
-
-
-class MealJudgement(BaseModel):
-    """The quality judge's structured verdict: five binary criteria, reasons on a no.
-
-    Booleans, not a score the model invents: each criterion is answered on its own
-    and code derives the score, so the threshold lives in configuration rather than
-    in prompt wording.
-    """
-
-    substantial: bool = Field(description="Is the meal substantial enough for its meal type?")
-    coherent: bool = Field(
-        description="Does it read as one coherent dish rather than a pile of ingredients?"
-    )
-    flavors_plausible: bool = Field(description="Do the flavours plausibly work together?")
-    recipe_uses_ingredients: bool = Field(
-        description="Does the recipe use the listed ingredients sensibly?"
-    )
-    appealing: bool = Field(description="Would a person browsing a food site choose to eat this?")
-    reasons: list[str] = Field(
-        default_factory=list,
-        description="One short reason per criterion answered no; empty when all pass.",
-    )
-
-    def score(self) -> int:
-        """How many criteria passed, out of five."""
-        return sum(self._criteria().values())
-
-    def failed_criteria(self) -> list[str]:
-        """The names of the criteria answered no, in declaration order."""
-        return [name for name, passed in self._criteria().items() if not passed]
-
-    def _criteria(self) -> dict[str, bool]:
-        return {
-            "substantial": self.substantial,
-            "coherent": self.coherent,
-            "flavors_plausible": self.flavors_plausible,
-            "recipe_uses_ingredients": self.recipe_uses_ingredients,
-            "appealing": self.appealing,
-        }
-
-
-class SubmitMeal(BaseModel):
-    """Submit the finished meal once every ingredient is verified index-safe."""
-
-    name: str = Field(description="The dish name, short and appetising.")
-    description: str = Field(description="One or two sentences describing the meal.")
-    ingredients: list[ProposedIngredientDraft] = Field(
-        description="Every ingredient, each with a short food-group and preparation category."
-    )
-    recipe: list[str] = Field(default_factory=list, description="Ordered preparation steps.")
-    tags: list[str] = Field(default_factory=list, description="A few short descriptive tags.")

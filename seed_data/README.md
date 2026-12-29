@@ -8,8 +8,8 @@ Editing this file and re-running the seed updates the table.
 ## Scope
 
 Whole foods and basic ingredients people actually cook with: dairy, meat, fish,
-seafood, vegetables, fruit, nuts, grains, herbs, spices, and alcohol. Target is
-roughly 150–250 high-frequency rows. Food additives (E-numbers) are out of
+seafood, vegetables, fruit, nuts, grains, herbs, spices, and alcohol. Rows are
+limited to high-frequency ingredients. Food additives (E-numbers) are out of
 scope for now: they do not help decompose a dish, and coverage is extended by
 fuzzy matching plus the `aliases` array rather than by row count.
 

@@ -54,10 +54,11 @@
     };
   }
 
-  /* Where we pay the bill the shared tier is the sensible start; a self-hoster's is
-     the Ollama they already run. Either way an explicit choice overrides it. */
+  /* A self-hoster's sensible start is the Ollama they already run; a public deployment
+     offers none, so there it is a provider the visitor has a key for. Either way an
+     explicit choice overrides it. */
   function defaultProvider() {
-    return document.body.dataset.publicDeployment === "true" ? "shared" : "ollama";
+    return document.body.dataset.publicDeployment === "true" ? "openai" : "ollama";
   }
 
   function currentProvider() {
@@ -68,8 +69,6 @@
     var current = settings();
     var provider = current.provider || defaultProvider();
     var headers = { "X-LLM-Provider": provider };
-    /* The shared tier is pinned server-side; anything else we sent would be ignored. */
-    if (provider === "shared") return headers;
     if (current.model[provider]) headers["X-LLM-Model"] = current.model[provider];
     if (current.key[provider]) headers["X-LLM-API-Key"] = current.key[provider];
     if (provider === "ollama" && current.baseUrl) headers["X-LLM-Base-URL"] = current.baseUrl;

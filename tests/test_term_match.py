@@ -1,8 +1,7 @@
 """Unit tests for the shared lexical term matcher, with no database.
 
-Covers the two behaviours the composer's recipe scan and the meal-retrieval
-exclude both depend on: plural-insensitive tokens, and the directional ``found_in``
-(a term must occur in prose) versus the symmetric ``matched`` (two names overlap).
+Covers the two behaviours the recipe agent's scan depends on: plural-insensitive
+tokens, and the directional ``found_in`` (a term must occur in prose).
 """
 
 from app.core.term_match import TermMatcher
@@ -26,16 +25,3 @@ def test_found_in_is_deduped_and_ordered() -> None:
     matcher = TermMatcher.from_terms(["parmesan", "wine"])
 
     assert matcher.found_in("Grate parmesan, more parmesan, then wine.") == ["parmesan", "wine"]
-
-
-def test_matched_is_symmetric_for_two_names() -> None:
-    matcher = TermMatcher.from_terms(["wine", "tomato sauce"])
-
-    assert matcher.matched("red wine")  # term {wine} inside the name
-    assert matcher.matched("tomato")  # name {tomato} inside the term {tomato, sauce}
-
-
-def test_matched_does_not_match_a_substring_inside_a_token() -> None:
-    matcher = TermMatcher.from_terms(["egg"])
-
-    assert not matcher.matched("eggplant")

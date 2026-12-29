@@ -1,17 +1,12 @@
 """Lexical term matching by token-set containment.
 
-One implementation of a fiddly rule used in two places: dropping a retrieved meal
-that uses an avoided term (:class:`~app.services.meal_service.MealService`) and
-scanning a recipe step for an index-flagged ingredient (the composer's safety
+Scans a recipe step for an index-flagged ingredient (the recipe agent's safety
 gate). Tokens are word runs, naively singularized, so plural prose ("add the
 tomatoes") still matches a singular term ("tomato") and punctuation ("deglaze with
 red wine.") does not hide a match. Purely lexical, never semantic.
 
-Two directions for two jobs: :meth:`matched` is symmetric (a term and a name match
-when either's tokens contain the other's, so "wine" matches "red wine" and
-"tomato sauce" matches "fresh tomato"), used to compare two ingredient names.
-:meth:`found_in` is one-directional (the term's tokens must all appear in the
-text), the right test for "does this risky term occur in this recipe prose".
+:meth:`found_in` is one-directional: the term's tokens must all appear in the text,
+the right test for "does this risky term occur in this recipe prose".
 """
 
 import re
@@ -38,10 +33,6 @@ class TermMatcher:
             if key and tokens:
                 prepared.append((key, tokens))
         return cls(tuple(prepared))
-
-    def matched(self, text: str) -> bool:
-        tokens = _tokenize(text)
-        return bool(tokens) and any(term <= tokens or tokens <= term for _, term in self.terms)
 
     def found_in(self, text: str) -> list[str]:
         """The terms whose tokens all appear in the text, in order, deduped."""

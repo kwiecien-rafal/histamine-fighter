@@ -17,14 +17,9 @@ dependencies = [
     "langchain-anthropic>=1.4.4",
     "langchain-google-genai>=4.2.4",
     "langchain-ollama>=1.1.0",
-    "pgvector>=0.4.2",
-    "fastembed>=0.8.0",
     "slowapi>=0.1.9",
     "bcrypt>=4.2",
     "pyjwt>=2.10",
-    "sse-starlette>=3.4.4",
-    "httpx>=0.28.1",
-    "email-validator>=2.2",
     "jinja2>=3.1.6",
     "python-multipart>=0.0.20",
     "langfuse>=4.15.4",
@@ -36,10 +31,10 @@ dependencies = [
 [tool.setuptools.packages.find]
 include = ["app*"]
 
-# Non-Python files must be declared to ship with the installed package: the vendored
-# disposable-email blocklist, and the templates and assets the web pages are served from.
+# Non-Python files must be declared to ship with the installed package: the templates and
+# assets the web pages are served from.
 [tool.setuptools.package-data]
-app = ["core/data/*.txt", "web/templates/*.html", "web/static/*", "web/static/vendor/*"]
+app = ["web/templates/*.html", "web/static/*", "web/static/vendor/*"]
 
 [dependency-groups]
 dev = [
@@ -49,16 +44,16 @@ dev = [
     "mypy>=1.13",
     "djlint>=1.46",
     "dprint-py>=0.57.4",
+    "httpx>=0.28.1",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-    "embeddings: loads the real embedding model (slow, downloads on first run)",
     "seed_eval: loads the full curated seed into Postgres (slower retrieval eval)",
 ]
-addopts = "-m 'not embeddings and not seed_eval'"
+addopts = "-m 'not seed_eval'"
 
 [tool.ruff]
 line-length = 100
@@ -75,7 +70,3 @@ preserve_blank_lines = true
 [tool.mypy]
 strict = true
 python_version = "3.12"
-
-[[tool.mypy.overrides]]
-module = ["fastembed.*", "pgvector.*"]
-ignore_missing_imports = true

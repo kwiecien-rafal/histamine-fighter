@@ -10,7 +10,7 @@ def test_ipv4_passes_through_unchanged() -> None:
 
 
 def test_ipv6_collapses_to_its_64() -> None:
-    # Two addresses in one subscriber allocation share a single quota identity.
+    # Two addresses in one subscriber allocation share a single rate-limit identity.
     a = ip_bucket("2001:db8:1:2:aaaa:bbbb:cccc:dddd")
     b = ip_bucket("2001:db8:1:2:1111:2222:3333:4444")
 

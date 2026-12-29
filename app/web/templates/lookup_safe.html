@@ -11,8 +11,8 @@
   curated index.
 
   Nothing is gated on there being a safe version. A dead end is still a dish somebody
-  may want to edit, cook or keep — tolerance is personal, and an ingredient the index
-  dislikes is theirs to decide on — so Edit, Recipe and Save are on every outcome.
+  may want to edit or cook — tolerance is personal, and an ingredient the index
+  dislikes is theirs to decide on — so Edit and Recipe are on every outcome.
 #}
 {% block content %}
   {{ ui.model_call(call) }}
@@ -22,8 +22,7 @@
   {% endif %}
 
   {# One boosted region so every form below carries the visitor's AI settings as
-     headers. The save posts out of it: it redirects, and a redirect is a real
-     navigation rather than a swap. #}
+     headers. #}
   <div hx-boost="true">
     <article class="card stack">
       {# A rewrite is still the dish that was asked about, so it is badged as ours
@@ -71,7 +70,7 @@
                   {% elif row.kept %}
                     <span class="badge badge--danger">stays</span>
                   {% else %}
-                    <span class="badge">{{ ui.adaptation_label("omit") }}</span>
+                    <span class="badge">leave it out</span>
                   {% endif %}
                   {% if row.role %}
                     <span class="badge">{{ ui.culinary_role_label(row.role.value) }}</span>
@@ -97,18 +96,6 @@
       <p>{{ ui.attribution(model) }}</p>
     </article>
 
-    {% if outcome in ("impossible", "exhausted") %}
-      <section class="card stack">
-        <h2>Find something else</h2>
-        <p class="muted">
-          Pick what matters most about this dish and we'll look for others. Each
-          suggestion is an idea, not a verdict — it is checked from scratch on the way
-          through.
-        </p>
-        {{ ui.alternatives_panel(state_json, goals, goal, suggestions) }}
-      </section>
-    {% endif %}
-
     <section class="card stack">
       <h2>Recipe</h2>
       {% if recipe %}
@@ -124,22 +111,6 @@
             <span class="busy small muted">Writing the recipe…</span>
           </p>
         </form>
-      {% endif %}
-    </section>
-
-    <section class="card stack">
-      <h2>Save it</h2>
-      {% if user %}
-        <p class="small muted">Saved as your own private copy, exactly as it reads here, recipe included.</p>
-        <form method="post"
-              action="{{ url_for('web.lookup_save').path }}"
-              hx-boost="false">
-          <input type="hidden" name="state" value="{{ state_json }}" />
-          <button class="button" type="submit">Save this dish</button>
-        </form>
-      {% else %}
-        <p class="small muted">A free account keeps the dishes you check and their recipes.</p>
-        <p><a class="button" href="{{ url_for('web.login').path }}">Sign in to save this</a></p>
       {% endif %}
     </section>
 

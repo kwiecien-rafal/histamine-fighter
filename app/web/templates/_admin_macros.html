@@ -1,13 +1,8 @@
 {#
   Fragments the admin panel uses and no public page does. Everything here shows the
-  domain's own values — ``pending``, ``breakfast``, the model's name — rather than the
-  site's branded wording: admin tooling stays neutral and readable.
-
-  ``_macros.html`` is imported for the pieces that are genuinely shared, so the composer
-  trace renders here exactly as it does on a public meal.
+  domain's own values (``pending``, ``breakfast``) rather than the site's branded
+  wording: admin tooling stays neutral and readable.
 #}
-{% import "_macros.html" as ui with context %}
-
 {% set STATE_TONES = {"approved": "badge--ok", "rejected": "badge--danger"} %}
 
 
@@ -40,93 +35,64 @@
   </div>
   <details>
     <summary class="small">Remove permanently</summary>
-    <p class="small muted">Drops the row for good and frees its slot. Rejecting keeps it on record instead.</p>
+    <p class="small muted">Drops the row for good. Rejecting keeps it on record instead.</p>
     {{ action_form(base ~ "/" ~ id ~ "/delete", "Remove permanently", tab) }}
   </details>
 {%- endmacro %}
 
 
 {#
-  One row awaiting a decision, with everything approval rests on: the ingredients as
-  composed, the ones the index could not vouch for, and the full reasoning trace (the
-  model's own drafting included, which the public board never shows).
-
-  ``row`` carries the review metadata and ``content`` the meal itself. For a curated meal
-  they are the same object; a daily slot keeps its meal in a content blob.
+  One meal awaiting a decision, with everything approval rests on: the ingredients as
+  written and the ones the index could not vouch for.
 #}
-{% macro review_card(row, content, base, tab="") -%}
+{% macro review_card(meal, base, tab) -%}
   <article class="card stack">
     <div class="row row--between">
-      <h3>{{ content.name }}</h3>
+      <h3>{{ meal.name }}</h3>
       <span class="row">
-        <span class="badge">{{ row.meal_type.value }}</span>
-        <span class="badge {{ STATE_TONES.get(row.approval_status.value, '') }}">{{ row.approval_status.value }}</span>
+        <span class="badge">{{ meal.meal_type.value }}</span>
+        <span class="badge {{ STATE_TONES.get(meal.approval_status.value, '') }}">{{ meal.approval_status.value }}</span>
       </span>
     </div>
 
-    <p class="small muted">{{ content.description }}</p>
+    <p class="small muted">{{ meal.description }}</p>
 
     <ul class="chips">
-      {% for item in content.ingredients %}
+      {% for item in meal.ingredients %}
         <li class="chip">{{ item.name }}</li>
       {% endfor %}
     </ul>
 
-    {% if content.unverified_ingredients %}
+    {% if meal.unverified_ingredients %}
       <p class="notice notice--caution small">
         <strong>Not in the index:</strong>
-        {{ content.unverified_ingredients | join(", ") }}. The gate could not vouch for
+        {{ meal.unverified_ingredients | join(", ") }}. The gate could not vouch for
         these, so check them yourself before approving.
       </p>
     {% endif %}
 
-    {% if content.cautioned_ingredients %}
+    {% if meal.cautioned_ingredients %}
       <div class="notice notice--caution small">
         <strong>Moderately compatible:</strong>
         <ul>
-          {% for item in content.cautioned_ingredients %}
+          {% for item in meal.cautioned_ingredients %}
             <li><strong>{{ item.name }}</strong>: {{ item.note }}</li>
           {% endfor %}
         </ul>
       </div>
     {% endif %}
 
-    {% if content.recipe %}
+    {% if meal.recipe %}
       <details>
-        <summary class="small">Recipe ({{ content.recipe | length }} steps)</summary>
+        <summary class="small">Recipe ({{ meal.recipe | length }} steps)</summary>
         <ol class="small">
-          {% for step in content.recipe %}<li>{{ step }}</li>{% endfor %}
+          {% for step in meal.recipe %}<li>{{ step }}</li>{% endfor %}
         </ol>
       </details>
     {% endif %}
 
-    {{ ui.trace_details(row.reasoning_trace) }}
+    {% if meal.approved_by %}<p class="small muted">approved by {{ meal.approved_by }}</p>{% endif %}
 
-    <p class="row small muted">
-      <span class="badge">{{ row.model }}</span>
-      {% if row.usage %}
-        <span class="badge">{{ row.usage.calls }} calls · {{ row.usage.total_tokens }} tokens</span>
-      {% endif %}
-      {% if row.approved_by %}<span>approved by {{ row.approved_by }}</span>{% endif %}
-    </p>
-
-    {{ moderation(base, row.id, row.approval_status.value, tab) }}
+    {{ moderation(base, meal.id, meal.approval_status.value, tab) }}
   </article>
-{%- endmacro %}
-
-
-{#
-  Where a live composition writes itself: the slot in progress, the trace as it arrives,
-  and any refusal worth reading. Empty and hidden until admin.js has a run to show.
-#}
-{% macro compose_output(id) -%}
-  <div class="stack" id="{{ id }}" hidden>
-    <p class="row">
-      <span class="small" data-compose-status aria-live="polite"></span>
-      <button class="button" type="button" data-compose-stop hidden>Stop</button>
-    </p>
-    <ol class="small stack" data-compose-log>
-    </ol>
-    <div class="stack" data-compose-notes role="alert"></div>
-  </div>
 {%- endmacro %}

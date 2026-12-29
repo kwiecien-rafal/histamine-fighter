@@ -1,5 +1,4 @@
-from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import Sequence
 from typing import Any, cast
 
 import structlog
@@ -33,16 +32,13 @@ def _step_usage(step: str, message: BaseMessage) -> StepUsage:
     )
 
 
-class BaseAgent(ABC):
+class BaseAgent:
     """Shared base for the LLM agents.
 
     Holds the resolved :class:`ChatModel` — the single LLM seam, so an agent never
     builds a client of its own — and exposes the model name for the transparency
     badge. :meth:`_structured_invoke` is the one place a structured-output call is
-    made, so it is also where token usage is tallied. Each agent implements its own
-    typed ``run``; ``stream`` is declared here so the SSE contract cannot be
-    silently dropped by a subclass (an agent that has not implemented streaming yet
-    must say so explicitly).
+    made, so it is also where token usage is tallied.
     """
 
     # User-facing message when a structured-output call fails or returns no parse;
@@ -59,11 +55,6 @@ class BaseAgent(ABC):
     @property
     def model_name(self) -> str:
         return self._chat.model_name
-
-    @abstractmethod
-    def stream(self, *args: Any, **kwargs: Any) -> AsyncIterator[str]:
-        """Stream the agent's answer as SSE text chunks."""
-        ...
 
     async def _structured_invoke[SchemaT: BaseModel](
         self, schema: type[SchemaT], messages: list[BaseMessage], *, step: str

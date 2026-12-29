@@ -28,7 +28,7 @@ class LLMUsage(BaseModel):
     """Token usage of every model call behind one API response.
 
     ``calls`` is the figure the transparency panel leads with — a single dish
-    lookup is propose (1) + assess (1-2) + alternatives (1 per goal), so showing
+    lookup is propose (1) + assess (1-2) + adapt (0-2), so showing
     it makes the multi-step cost legible instead of hidden.
     """
 

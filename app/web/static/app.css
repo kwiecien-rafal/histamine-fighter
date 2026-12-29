@@ -12,7 +12,6 @@
   --caution-soft: #fdf3e6;
   --danger: #8f2d20;
   --masthead: #6bbb9d;
-  --masthead-line: #3f8b71;
   --radius: 4px;
   --gap: 1rem;
   --measure: 62rem;
@@ -138,9 +137,8 @@ a:hover {
   color: var(--ink);
 }
 
-/* The brand takes the auto margin, so the sections sit at the right edge and the
-   account slot sits beyond them, behind a rule that marks it as a different kind
-   of thing. Both groups wrap under the brand on a narrow screen. */
+/* The brand takes the auto margin, so the sections sit at the right edge. They wrap
+   under the brand on a narrow screen. */
 .masthead .wrap {
   display: flex;
   flex-wrap: wrap;
@@ -157,18 +155,12 @@ a:hover {
   text-decoration: none;
 }
 
-.masthead__nav,
-.masthead__session {
+.masthead__nav {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.5rem 1.25rem;
   font-size: 0.9375rem;
-}
-
-.masthead__session {
-  padding-left: 1.25rem;
-  border-left: 1px solid var(--masthead-line);
 }
 
 .masthead a {
@@ -184,13 +176,6 @@ a:hover {
 .masthead a[aria-current="page"] {
   text-decoration: underline;
   text-underline-offset: 0.3em;
-}
-
-.masthead__account {
-  max-width: 14rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .colophon {
@@ -220,10 +205,6 @@ a:hover {
 .card__link {
   color: inherit;
   text-decoration: none;
-}
-
-.card__link:hover h3 {
-  text-decoration: underline;
 }
 
 .badge {
@@ -318,12 +299,6 @@ a:hover {
 
 .verdict--danger {
   color: var(--danger);
-}
-
-.countdown {
-  font-variant-numeric: tabular-nums;
-  font-size: 1.5rem;
-  font-weight: 600;
 }
 
 /* --- controls ----------------------------------------------------------- */
@@ -528,8 +503,7 @@ details[open] summary {
   display: none;
 }
 
-.htmx-request .busy,
-.busy.htmx-request {
+.htmx-request .busy {
   display: inline;
 }
 
@@ -637,9 +611,9 @@ details[open] summary {
 }
 
 /* One shield width drives the rack: the art, the caption under it, and how far the
-   middle one hangs are all read off it, so the three stay in proportion at every
+   second one hangs are all read off it, so the two stay in proportion at every
    viewport. The art is 359x631 — far taller than it is wide — so it has to stay
-   narrow or a row of three becomes a wall. */
+   narrow. */
 .weapons {
   --shield: clamp(5.5rem, 15vw, 10rem);
   text-align: center;
@@ -653,12 +627,12 @@ details[open] summary {
   margin-bottom: 2rem;
 }
 
-/* Three shields, the middle one hanging lower so the row reads as a rack. The drop is
+/* Two shields, the second one hanging lower so the row reads as a rack. The drop is
    a fraction of the shield rather than a fixed length, so it stays visibly a stagger
    as the art shrinks instead of fading into the gap. */
 .weapons__rack {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   align-items: start;
   gap: 1rem 1.5rem;
 }
@@ -714,7 +688,7 @@ details[open] summary {
 }
 
 /* The wordmark stops sitting beside the pitch well before the shields stop sitting
-   beside each other: a 5.5rem title needs the room, three small shields do not. */
+   beside each other: a 5.5rem title needs the room, two small shields do not. */
 @media (max-width: 48rem) {
   .hero {
     grid-template-columns: 1fr;
@@ -722,7 +696,7 @@ details[open] summary {
   }
 }
 
-/* Only down here is a row of three genuinely too tight. Stacked, the stagger means
+/* Only down here is the row genuinely too tight. Stacked, the stagger means
    nothing and the art can afford to be bigger again. */
 @media (max-width: 30rem) {
   .weapons {

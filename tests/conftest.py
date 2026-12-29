@@ -26,18 +26,9 @@ from app.core.ratelimit import limiter
 from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.session import get_session
-from app.dependencies import (
-    get_http_client,
-    get_knowledge_service,
-    get_meal_service,
-    get_quota_service,
-)
 from app.enums import Role
 from app.main import create_app
 from app.models.user import User
-from app.services.knowledge_service import KnowledgeService
-from app.services.meal_service import MealService
-from tests.fakes import FakeEmbedder, FakeQuotaService, refusing_http_client
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "supersecret"
@@ -66,9 +57,8 @@ async def _create_database_and_schema() -> None:
     engine = create_async_engine(TEST_DATABASE_URL)
     try:
         async with engine.begin() as conn:
-            # create_all needs the extensions the migrations would otherwise install.
+            # The extension the migration installs; create_all needs it for the trigram index.
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.run_sync(Base.metadata.create_all)
     finally:
         await engine.dispose()
@@ -98,53 +88,15 @@ async def session(_database_schema: None) -> AsyncIterator[AsyncSession]:
         await engine.dispose()
 
 
-@pytest.fixture(autouse=True)
-def _offline_auth_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin every third-party sign-in credential to unconfigured."""
-    monkeypatch.setattr(settings, "resend_api_key", None)
-    monkeypatch.setattr(settings, "turnstile_secret_key", None)
-    monkeypatch.setattr(settings, "turnstile_site_key", None)
-    monkeypatch.setattr(settings, "google_client_id", None)
-    monkeypatch.setattr(settings, "google_client_secret", None)
-    monkeypatch.setattr(settings, "github_client_id", None)
-    monkeypatch.setattr(settings, "github_client_secret", None)
-
-
-@pytest.fixture
-def fake_embedder() -> FakeEmbedder:
-    """A deterministic, offline embedder so retrieval tests skip the model."""
-    return FakeEmbedder()
-
-
-@pytest.fixture
-def fake_quota() -> FakeQuotaService:
-    """The in-memory quota double the test app runs on."""
-    return FakeQuotaService()
-
-
 @pytest_asyncio.fixture
-async def test_app(session: AsyncSession, fake_quota: FakeQuotaService) -> AsyncIterator[FastAPI]:
-    """The app wired to the test transaction and offline test doubles."""
+async def test_app(session: AsyncSession) -> AsyncIterator[FastAPI]:
+    """The app wired to the test transaction."""
     app = create_app()
 
     async def _use_test_session() -> AsyncIterator[AsyncSession]:
         yield session
 
-    def _use_fake_embedder() -> KnowledgeService:
-        return KnowledgeService(session, FakeEmbedder())
-
-    def _use_fake_meal_service() -> MealService:
-        return MealService(session, FakeEmbedder())
-
     app.dependency_overrides[get_session] = _use_test_session
-    # The real embedder would download a model on first use; API tests retrieve
-    # through the deterministic fake instead.
-    app.dependency_overrides[get_knowledge_service] = _use_fake_embedder
-    app.dependency_overrides[get_meal_service] = _use_fake_meal_service
-    app.dependency_overrides[get_quota_service] = lambda: fake_quota
-    # Nothing in the suite may reach the network; OAuth tests override this with
-    # a scripted transport.
-    app.dependency_overrides[get_http_client] = refusing_http_client
     # The limiter is process-wide and counts by client IP, which is the same for
     # every test request; disabled here so unrelated tests cannot trip it. The
     # rate-limit tests re-enable it explicitly.
@@ -180,15 +132,15 @@ async def admin_user(session: AsyncSession) -> User:
 async def authenticated_client(client: AsyncClient, admin_user: User) -> AsyncClient:
     """A client that has logged in, so it carries the httpOnly session cookie."""
     resp = await client.post(
-        "/admin/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+        "/admin/login", data={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 303
     return client
 
 
 @pytest_asyncio.fixture
 async def public_user(session: AsyncSession) -> User:
-    """An active passwordless public account on the test transaction."""
+    """An active passwordless non-admin account on the test transaction."""
     user = User(email=PUBLIC_EMAIL, password_hash=None, role=Role.USER)
     session.add(user)
     await session.flush()
@@ -197,7 +149,7 @@ async def public_user(session: AsyncSession) -> User:
 
 @pytest_asyncio.fixture
 async def user_client(client: AsyncClient, public_user: User) -> AsyncClient:
-    """A client carrying a valid public-user session cookie."""
+    """A client carrying a valid non-admin session cookie."""
     token = create_access_token(str(public_user.id), token_version=public_user.token_version)
     client.cookies.set(settings.session_cookie_name, token)
     return client

@@ -17,12 +17,8 @@ async def test_request_id_header_on_success(client: AsyncClient) -> None:
 
 
 async def test_request_id_header_on_error(client: AsyncClient) -> None:
-    # A bad provider header maps to 400 via the exception handler; the handler runs
-    # inside the middleware, so the error response still carries the id.
-    resp = await client.post(
-        "/api/v1/meals/propose",
-        json={"dish": "omelette"},
-        headers={"X-LLM-Provider": "banana"},
-    )
-    assert resp.status_code == 400
+    # An unrouted path is answered by an exception handler, which runs inside the
+    # middleware, so the error response still carries the id.
+    resp = await client.get("/no-such-page")
+    assert resp.status_code == 404
     assert resp.headers.get("x-request-id")

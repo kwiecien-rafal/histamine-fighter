@@ -13,14 +13,6 @@ from structlog.typing import Processor
 from app.config import settings
 
 
-def mask_email(email: str) -> str:
-    """Redact an email for log lines: ``gerald@example.com`` -> ``g***@example.com``."""
-    local, _, domain = email.partition("@")
-    if not domain:
-        return "***"
-    return f"{local[:1]}***@{domain}"
-
-
 def configure_logging() -> None:
     """Configure structlog for the current process."""
     shared_processors: list[Processor] = [

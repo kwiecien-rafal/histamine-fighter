@@ -14,7 +14,7 @@ from pydantic import SecretStr
 
 from app.config import settings
 from app.llm.config import LLMRequestConfig
-from app.llm.errors import LLMConfigError, ProviderNotAvailableError
+from app.llm.errors import LLMConfigError
 from app.llm.langchain_factory import build_chat_model
 
 
@@ -68,7 +68,7 @@ def test_missing_api_key_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_server_key_fallback_is_gated_by_allow_server_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Admin/cron may ride the operator's key; a public request may not, so a
+    # A self-hosted request may ride the server's key; a public one may not, so a
     # keyless "openai" resolves for the former and is rejected for the latter.
     monkeypatch.setattr(settings, "openai_api_key", "sk-server")
     keyless = LLMRequestConfig(provider="openai")
@@ -92,18 +92,13 @@ def test_ollama_is_blocked_on_a_public_deployment(
         build_chat_model(LLMRequestConfig(provider="ollama"))
 
 
-def test_reserved_provider_is_not_available() -> None:
-    with pytest.raises(ProviderNotAvailableError):
-        build_chat_model(LLMRequestConfig(provider="modal"))
-
-
 def test_unknown_provider_is_a_config_error() -> None:
     with pytest.raises(LLMConfigError):
         build_chat_model(LLMRequestConfig(provider="banana"))
 
 
-# A pinned model that accepts an explicit temperature, so these test the factory's
-# temperature plumbing rather than the default model's sampling support (GPT-5-class
+# A pinned model that accepts an explicit temperature, so this tests the factory's
+# temperature setting rather than the default model's sampling support (GPT-5-class
 # models reject a custom temperature, which would null it out here).
 _TEMPERATURE_CAPABLE_MODEL = "gpt-4o-mini"
 
@@ -115,15 +110,6 @@ def test_classifier_defaults_to_deterministic_sampling() -> None:
     )
     assert isinstance(result.model, ChatOpenAI)
     assert result.model.temperature == 0.0
-
-
-def test_temperature_is_overridable_for_creative_agents() -> None:
-    result = build_chat_model(
-        LLMRequestConfig(provider="openai", api_key="k", model=_TEMPERATURE_CAPABLE_MODEL),
-        temperature=0.7,
-    )
-    assert isinstance(result.model, ChatOpenAI)
-    assert result.model.temperature == 0.7
 
 
 def test_request_timeout_is_set_so_calls_cannot_hang_forever() -> None:

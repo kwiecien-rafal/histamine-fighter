@@ -33,10 +33,9 @@ db:
 migrate:
     uv run alembic upgrade head
 
-# seed the histamine index and the knowledge base
+# seed the histamine index
 seed:
     uv run python -m app.scripts.seed_histamine_db
-    uv run python -m app.scripts.seed_knowledge
 
 # build and start the app container
 up:
@@ -54,11 +53,7 @@ logs service="":
 admin email:
     uv run python -m app.scripts.create_admin --email {{email}}
 
-# generate the daily meal board (needs a tool-calling model configured)
-daily:
-    uv run python -m app.scripts.generate_daily_meals
-
-# author a new migration from model changes: just migration "add reveal_at to daily"
+# author a new migration from model changes: just migration "add servings to curated_meals"
 migration message:
     uv run alembic revision --autogenerate -m "{{message}}"
 
@@ -82,4 +77,4 @@ fmt:
 # DESTRUCTIVE: destroy the database volume and rebuild everything
 reset:
     docker compose down -v
-    just bootstrap
+    just dev

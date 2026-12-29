@@ -11,16 +11,15 @@
       Fighter
     </h1>
     <div class="hero__pitch">
-      <p class="hero__lede">Open-source AI-driven meal suggestion app that helps you fight back against histamine.</p>
+      <p class="hero__lede">An open-source app that helps you turn a dish you love into a version that is easier on histamine.</p>
       <ul class="hero__points plain-list">
-        <li>Bring your own frontier-model API key,</li>
-        <li>sign in for {{ SHARED_DAILY_LIMIT }} free checks a day,</li>
-        <li>or fork it from GitHub and run any model you like, locally.</li>
+        <li>Bring your own API key for OpenAI, Anthropic, Gemini or OpenRouter,</li>
+        <li>or get it from GitHub and run it with a local Ollama model.</li>
       </ul>
     </div>
   </section>
 
-  {# Three tiles, written out rather than looped: the alt text is the wording drawn
+  {# Two tiles, written out rather than looped: the alt text is the wording drawn
      into each picture, so a reader who cannot see the shield still gets the label
      once and the caption once. The whole tile is the target, caption included. #}
   <section class="weapons">
@@ -34,19 +33,9 @@
                width="359"
                height="631" />
           <span class="weapon__note">
-            Name a dish. The verdict is computed from a curated ingredient index, never
-            guessed by a model.
+            Name a dish or list its ingredients. A model rewrites it, and code checks the
+            new list against a curated ingredient index.
           </span>
-        </a>
-      </li>
-      <li class="weapon">
-        <a class="weapon__link" href="{{ url_for('web.daily').path }}">
-          <img class="weapon__art"
-               src="{{ url_for('static', path='images/weapon-daily-board.png').path }}"
-               alt="Daily board"
-               width="359"
-               height="631" />
-          <span class="weapon__note">Four safe meals, composed fresh every day and waiting for you.</span>
         </a>
       </li>
       <li class="weapon">
@@ -57,41 +46,11 @@
                width="359"
                height="631" />
           <span class="weapon__note">
-            What histamine is, why it causes trouble, and which foods to watch — every
-            answer cited.
+            What histamine is, why it causes trouble, and which foods to watch. Four short
+            articles that name their sources, still waiting for a human accuracy review.
           </span>
         </a>
       </li>
     </ul>
-  </section>
-
-  <section class="stack">
-    <h2>Today's meals</h2>
-    <p class="muted">Four safe meals, composed new each day.</p>
-    {{ ui.medical_note() }}
-
-    {% if board.status == "revealed" %}
-      <ul class="grid plain-list">
-        {% for meal in board.meals %}
-          <li class="card">
-            <p><span class="badge">{{ ui.meal_type_label(meal.meal_type.value) }}</span></p>
-            <h3>{{ meal.name }}</h3>
-            <p class="small muted">{{ meal.description }}</p>
-          </li>
-        {% endfor %}
-      </ul>
-      <p><a href="{{ url_for('web.daily').path }}">See the full board, with recipes and composition traces →</a></p>
-    {% elif board.reveal_at %}
-      <p class="notice">
-        Today's board unlocks at {{ board.reveal_at | utc_time }},
-        about {{ board.reveal_at | countdown }} from now.
-        <a href="{{ url_for('web.daily').path }}">Watch for the reveal on the board →</a>
-      </p>
-    {% else %}
-      <p class="notice">
-        Today's board hasn't been set yet.
-        <a href="{{ url_for('web.meals').path }}">Browse the safe meals instead</a>.
-      </p>
-    {% endif %}
   </section>
 {% endblock %}

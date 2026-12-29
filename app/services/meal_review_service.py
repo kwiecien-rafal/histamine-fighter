@@ -1,9 +1,9 @@
 """The moderation side of the admin gate: review, approve, reject curated meals.
 
-Reads the composer's pending output and moves a meal to approved or rejected.
-Approval is real safety work, not a rubber stamp: code can only verify the
-ingredients the model chose to list, so the human closes the omission gap (the
-safety invariant). Approving stamps who signed off and when, for the audit trail.
+Lists the pending meals and moves each to approved or rejected. Approval is real
+safety work, not a rubber stamp: code can only verify the ingredients a meal lists,
+so the human closes the omission gap (the safety invariant). Approving stamps who
+signed off and when, for the audit trail.
 Never commits; the route layer owns the transaction.
 """
 
@@ -13,7 +13,6 @@ from uuid import UUID
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer
 
 from app.enums import ApprovalStatus
 from app.models import CuratedMeal
@@ -29,17 +28,13 @@ class MealReviewService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_by_status(
-        self, status: ApprovalStatus, *, limit: int | None = None, offset: int = 0
-    ) -> list[CuratedMeal]:
-        """Return one page of meals in a review state, oldest first."""
+    async def list_by_status(self, status: ApprovalStatus) -> list[CuratedMeal]:
+        """Return the oldest meals in a review state, up to the default limit."""
         stmt = (
             select(CuratedMeal)
             .where(CuratedMeal.approval_status == status)
             .order_by(CuratedMeal.created_at.asc(), CuratedMeal.id.asc())
-            .options(defer(CuratedMeal.embedding))
-            .limit(limit or self.default_limit)
-            .offset(offset)
+            .limit(self.default_limit)
         )
         return list((await self._session.execute(stmt)).scalars().all())
 

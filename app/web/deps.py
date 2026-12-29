@@ -1,37 +1,29 @@
-"""Template plumbing, session wiring, and form parsing shared by the pages.
+"""Template plumbing and form parsing shared by the pages.
 
 One :class:`Jinja2Templates` instance for the whole app, plus the display filters that
 are awkward to express in a template. Formatting and branded wording live here and in
 the templates only — never in the domain values the API and the database exchange.
 
-The signed-in account is resolved once per request by ``bind_current_user`` and handed
-to every template by a context processor, so the masthead can render the account slot
-without each page passing it through.
-
 The dish lookup card's two view models are built here for the same reason: both the
 swap advice and the ingredient marks are name-membership tests between lists the
 assessment and the rewrite each hold half of, which a template expresses badly.
 
-The ingredient editor is the one form shape three pages share — the dish lookup, the
-saved copy, and the admin meal form all let someone rewrite an ingredient list — so
-the rows are read back and their categories re-attached here rather than in each of
-them.
+The ingredient editor is the one form shape two pages share — the dish lookup and the
+admin meal form both let someone rewrite an ingredient list — so the rows are read back
+and their categories re-attached here rather than in each of them.
 """
 
 import json
 from collections.abc import Iterable, Mapping
-from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app.config import settings
-from app.dependencies import get_current_user_optional
 from app.enums import AdaptationAction, CulinaryRole, RewriteOutcome
 from app.llm.providers import DEFAULT_MODELS
-from app.models.user import User
 from app.schemas.meal import (
     MAX_CONFIRMED_INGREDIENTS,
     MAX_INGREDIENT_CHARS,
@@ -41,54 +33,18 @@ from app.schemas.meal import (
     ProposedIngredient,
     normalize_ingredients,
 )
-from app.services.meal_service import MANUAL_MODEL
 
 _WEB_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = _WEB_DIR / "templates"
 STATIC_DIR = _WEB_DIR / "static"
 
 
-async def bind_current_user(
-    request: Request, user: User | None = Depends(get_current_user_optional)
-) -> None:
-    """Stash the request's user where the template context processor can find it."""
-    request.state.user = user
+def _deployment_context(request: Request) -> dict[str, object]:
+    """Expose the deployment mode to every template."""
+    return {"public_deployment": settings.public_deployment}
 
 
-def require_user(user: User | None = Depends(get_current_user_optional)) -> User:
-    """The signed-in user, or a redirect to the sign-in page."""
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_303_SEE_OTHER,
-            detail="Sign in to see that page.",
-            headers={"Location": "/login"},
-        )
-    return user
-
-
-def current_path(request: Request) -> str:
-    """This page's own path and query, for the return-here field on its forms."""
-    return f"{request.url.path}?{request.url.query}" if request.url.query else request.url.path
-
-
-def safe_redirect(target: str, fallback: str) -> str:
-    """A return-here path supplied by a form, accepted only if it stays on this site."""
-    return target if target.startswith("/") and not target.startswith("//") else fallback
-
-
-def _session_context(request: Request) -> dict[str, object]:
-    """Expose the signed-in user and the deployment mode to every template."""
-    return {
-        "user": getattr(request.state, "user", None),
-        "public_deployment": settings.public_deployment,
-    }
-
-
-templates = Jinja2Templates(directory=TEMPLATES_DIR, context_processors=[_session_context])
-
-# The hand-authored sentinel is read by the attribution macro. Exposed from the service
-# rather than re-typed in a template, so the literal has exactly one definition.
-templates.env.globals["MANUAL_MODEL"] = MANUAL_MODEL
+templates = Jinja2Templates(directory=TEMPLATES_DIR, context_processors=[_deployment_context])
 
 # The AI panel shows each provider's default model as a placeholder. Taken from the
 # resolver rather than re-typed as copy, so the hint cannot drift from what is used.
@@ -98,34 +54,6 @@ templates.env.globals["DEFAULT_MODELS"] = DEFAULT_MODELS
 # it pass the same two caps through its template context.
 templates.env.globals["MAX_INGREDIENTS"] = MAX_CONFIRMED_INGREDIENTS
 templates.env.globals["MAX_INGREDIENT_CHARS"] = MAX_INGREDIENT_CHARS
-
-# The home page advertises the shared tier's daily allowance. Read off settings so the
-# promise on the landing page and the ceiling the quota enforces cannot disagree.
-templates.env.globals["SHARED_DAILY_LIMIT"] = settings.shared_user_daily_limit
-
-
-def board_date(value: date) -> str:
-    """A board's calendar date, as 'Friday, 28 August 2026'."""
-    return value.strftime("%A, %d %B %Y")
-
-
-def utc_time(value: datetime) -> str:
-    """A reveal time in UTC, as '10:00 UTC' — the same wall clock for every visitor."""
-    return value.astimezone(UTC).strftime("%H:%M UTC")
-
-
-def countdown(target: datetime) -> str:
-    """Roughly how long until a target, as '3h 05m', '12m', or 'any moment now'."""
-    minutes_left = int((target - datetime.now(UTC)).total_seconds() // 60)
-    if minutes_left < 1:
-        return "any moment now"
-    hours, minutes = divmod(minutes_left, 60)
-    return f"{hours}h {minutes:02d}m" if hours else f"{minutes}m"
-
-
-templates.env.filters["board_date"] = board_date
-templates.env.filters["utc_time"] = utc_time
-templates.env.filters["countdown"] = countdown
 
 
 class SwapRow(NamedTuple):

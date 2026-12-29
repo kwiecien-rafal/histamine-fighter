@@ -2,9 +2,8 @@
 
 ``find_candidates`` is the shared retrieval primitive: given a free-text
 ingredient name it returns the relevant rows from the index, ranked, each
-tagged with how it matched. The public endpoint shows these directly; the
-dish-lookup agent (later) reasons over them with full dish context and applies
-the cautious final verdict.
+tagged with how it matched. The dish-lookup agent reasons over them with full dish
+context and applies the cautious final verdict.
 
 Retrieval is tiered — exact name, then aliases, then fuzzy — and the strongest
 curated tier that hits wins outright, so a trigram neighbour can never dilute a
@@ -179,21 +178,8 @@ class IngredientService:
         )
         return list((await self._session.scalars(stmt)).all())
 
-    async def well_tolerated_pool(self) -> list[str]:
-        """Names of every well-tolerated, non-umbrella row: the inspiration hero pool."""
-        stmt = (
-            select(HistamineIngredient.name)
-            .where(
-                HistamineIngredient.compatibility == Compatibility.WELL_TOLERATED,
-                HistamineIngredient.is_category.is_(False),
-            )
-            .order_by(HistamineIngredient.name)
-        )
-        return list((await self._session.scalars(stmt)).all())
-
-    # The rated levels a composed dish can never carry. Moderately compatible is
-    # excluded on purpose: a cautioned ingredient may legitimately appear in the
-    # steps, so scanning for it would reject the very dishes the cap allows.
+    # The rated levels a recipe can never mention. Moderately compatible is excluded on
+    # purpose: a cautioned ingredient may legitimately appear in the steps.
     _AVOID_COMPATIBILITIES = (
         Compatibility.INCOMPATIBLE,
         Compatibility.POORLY_TOLERATED,

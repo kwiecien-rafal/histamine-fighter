@@ -1,8 +1,7 @@
-"""normalize_email (account identity) and mask_email (log redaction)."""
+"""normalize_email: the account identity."""
 
 import pytest
 
-from app.core.logging import mask_email
 from app.models.user import normalize_email
 
 
@@ -21,13 +20,3 @@ from app.models.user import normalize_email
 )
 def test_normalize_email(raw: str, expected: str) -> None:
     assert normalize_email(raw) == expected
-
-
-def test_mask_email_keeps_one_leading_character_and_the_domain() -> None:
-    assert mask_email("gerald@example.com") == "g***@example.com"
-
-
-def test_mask_email_survives_degenerate_input() -> None:
-    assert mask_email("a@b") == "a***@b"
-    assert mask_email("@example.com") == "***@example.com"
-    assert mask_email("garbage") == "***"

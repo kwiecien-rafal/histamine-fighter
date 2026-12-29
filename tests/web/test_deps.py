@@ -36,7 +36,6 @@ def _assessed(*adaptations: Adaptation) -> DishAssessmentResponse:
 
 def _rewritten(outcome: RewriteOutcome, *changes: IngredientChange) -> AdaptedDish:
     return AdaptedDish(
-        dish="spaghetti bolognese",
         name="spaghetti bolognese",
         outcome=outcome,
         explanation="Courgette carries the sauce.",

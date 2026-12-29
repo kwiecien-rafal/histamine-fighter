@@ -14,7 +14,7 @@ from app.services.meal_edit import UnsafeMealEdit, ensure_safe
 
 
 def _verification(blockers: list[tuple[str, TraceReading]]) -> MealVerification:
-    return MealVerification(blockers=blockers, cautioned=[], unverified=[], recipe_flags=[])
+    return MealVerification(blockers=blockers, cautioned=[], unverified=[])
 
 
 def test_no_blockers_passes_and_records_nothing() -> None:
@@ -28,7 +28,6 @@ def test_cautioned_never_blocks() -> None:
         blockers=[],
         cautioned=[CautionedIngredient(name="spinach", note="use in moderation")],
         unverified=[],
-        recipe_flags=[],
     )
 
     assert ensure_safe(verification, confirmed=False) == []

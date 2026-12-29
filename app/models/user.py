@@ -1,17 +1,13 @@
 """ORM model for application accounts.
 
-One row per account that can sign in: admins created by
-``python -m app.scripts.create_admin`` and public users who
-arrive passwordless through magic link or OAuth (``password_hash`` is NULL for
-them — no password ever exists to leak). ``role`` decides what an account may do
+One row per account that can sign in, created by
+``python -m app.scripts.create_admin``. ``role`` decides what an account may do
 and is read from the database on every request, never trusted from the token.
 Admin passwords are stored as bcrypt hashes, never in plaintext, and the email is
 normalized so one person cannot split into two accounts.
 """
 
-from datetime import datetime
-
-from sqlalchemy import DateTime, Enum, text
+from sqlalchemy import Enum, text
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from app.db.base import Base, enum_values
@@ -36,8 +32,8 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "users"
 
     email: Mapped[str] = mapped_column(unique=True, index=True)
-    # NULL for public users: they sign in via magic link or OAuth only, and the
-    # admin password login treats a NULL hash exactly like an unknown account.
+    # NULL means the account has no password; the admin login treats that exactly
+    # like an unknown account.
     password_hash: Mapped[str | None]
     # Bumped on every password reset. The access token carries the version it was
     # issued under, so a reset invalidates any token minted before it.
@@ -57,10 +53,6 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Soft-disable switch checked at the auth gate: a false value cuts an account
     # off without deleting the row, so the audit trail it is stamped on survives.
     is_active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
-    # Where the account was created from, for the signup velocity cap and abuse
-    # triage. NULL on accounts predating public signup and on CLI-created admins.
-    created_from_ip: Mapped[str | None]
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @validates("email")
     def _normalize_email(self, _key: str, email: str) -> str:

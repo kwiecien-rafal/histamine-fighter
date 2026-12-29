@@ -1,9 +1,8 @@
-"""Page tests for the dish lookup: the two ways in, the version they produce, and saving.
+"""Page tests for the dish lookup: the two ways in, and the version they produce.
 
 The agent is stubbed, so nothing here calls a model; the lookup rules themselves —
-the cache, the verdict, the grounding — are covered against the JSON API and the
-agent in their own suites, and these routes call those very handlers. What is
-asserted here is the browser's side: the fields each step posts, the assessment the
+the verdict, the grounding — are covered against the service and the
+agent in their own suites. What is asserted here is the browser's side: the fields each step posts, the assessment the
 result page carries from one step to the next, and what a refusal says out loud.
 """
 
@@ -12,30 +11,22 @@ import re
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.enums import (
     AdaptationAction,
-    AlternativeGoal,
     CulinaryRole,
     DishIntegrity,
     RewriteOutcome,
     SafetyLevel,
-    SaveSource,
 )
 from app.llm.errors import LLMInvocationError, LLMRejectedError
-from app.models import SavedMeal
-from app.models.user import User
 from app.schemas.meal import (
     Adaptation,
     AdaptedDish,
     Advisory,
     CautionedIngredient,
     ConfirmedIngredient,
-    DishAlternative,
-    DishAlternativesResponse,
     DishAssessmentResponse,
     IngredientAssessment,
     IngredientChange,
@@ -82,7 +73,6 @@ def _assessment(
     """An assessed dish that cannot keep its identity, unless a test says otherwise."""
     return DishAssessmentResponse(
         dish=dish,
-        dish_style="hearty tomato pasta dish",
         verdict=SafetyLevel.AVOID,
         explanation="Tomato is recorded as incompatible.",
         adaptations=adaptations
@@ -113,7 +103,6 @@ def _adapted(
     *,
     outcome: RewriteOutcome = RewriteOutcome.ADAPTED,
     name: str = "Spaghetti with Courgette",
-    dish: str = "spaghetti bolognese",
     ingredients: list[str] | None = None,
     changes: list[IngredientChange] | None = None,
     blocked: list[str] | None = None,
@@ -122,7 +111,6 @@ def _adapted(
 ) -> AdaptedDish:
     """A rewritten dish, adapted unless a test asks for one of the dead ends."""
     return AdaptedDish(
-        dish=dish,
         name=name,
         outcome=outcome,
         explanation="Courgette carries the sauce.",
@@ -163,7 +151,6 @@ class _StubLookupAgent:
         self._failing = failing
         self._failure = failure or LLMInvocationError("the model would not answer")
         self._adapted = adapted
-        self.alternative_calls: list[AlternativeGoal] = []
         self.propose_calls: list[str] = []
         self.assessed: list[ConfirmedIngredient] = []
         self.adapted_from: list[ConfirmedIngredient] = []
@@ -207,23 +194,7 @@ class _StubLookupAgent:
         if self._failing:
             raise self._failure
         self.adapted_from = ingredients
-        return self._adapted or _adapted(dish=assessment.dish)
-
-    async def alternatives(
-        self,
-        dish: str,
-        goal: AlternativeGoal,
-        avoid_ingredients: list[str],
-        prefer_ingredients: list[str] | None = None,
-    ) -> DishAlternativesResponse:
-        self.alternative_calls.append(goal)
-        return DishAlternativesResponse(
-            dish=dish,
-            goal=goal,
-            alternatives=[DishAlternative(name="Courgette ribbon pasta", pitch="Fresh and herby.")],
-            model="stub/model",
-            usage=_usage("alternatives", 200, 20),
-        )
+        return self._adapted or _adapted()
 
 
 class _StubRecipeAgent:
@@ -343,7 +314,6 @@ async def test_a_named_dish_reports_every_call_behind_the_page(
     """Propose, assess and the rewrite ran behind one post, so one line covers them all."""
     page = await _named(client)
 
-    assert 'data-step="safe"' in page
     assert 'data-input="1800"' in page
 
 
@@ -399,19 +369,22 @@ async def test_a_refused_model_is_named_on_the_page(
     assert "Try again in a moment" not in response.text
 
 
-async def test_the_shared_tier_without_a_session_explains_itself_on_the_page(
-    client: AsyncClient, agent: _StubLookupAgent
+async def test_a_missing_key_explains_itself_on_the_page(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The API answers this with a 401 JSON body; a page has to say it in words."""
+    """A public visitor without a key reads why, and never falls back to the server's."""
+    monkeypatch.setattr(settings, "public_deployment", True)
+    monkeypatch.setattr(settings, "openai_api_key", "sk-server")
+
     response = await client.post(
         "/lookup/check",
         data={"dish": "spaghetti bolognese"},
-        headers={"X-LLM-Provider": "shared"},
+        headers={"X-LLM-Provider": "openai"},
     )
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert "Sign in to use the shared free tier" in response.text
+    assert "API key required" in response.text
 
 
 # --- checking a list you typed yourself -------------------------------------------
@@ -592,19 +565,10 @@ async def test_a_dish_that_needed_nothing_is_titled_as_itself(
     assert "by HF" not in page
 
 
-async def test_an_adapted_dish_is_offered_no_pivot(
-    client: AsyncClient, agent: _StubLookupAgent
-) -> None:
-    page = await _named(client)
-
-    # There is a dish to cook, so suggesting other ones would only be noise.
-    assert "Find something else" not in page
-
-
 async def test_an_exhausted_run_offers_a_retry_and_claims_nothing(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub = _stub_agent(
+    _stub_agent(
         monkeypatch,
         _StubLookupAgent(adapted=_adapted(outcome=RewriteOutcome.EXHAUSTED, changes=[])),
     )
@@ -612,10 +576,9 @@ async def test_an_exhausted_run_offers_a_retry_and_claims_nothing(
     page = await _named(client)
 
     # Running out of attempts is not the same claim as the dish being impossible,
-    # so the page says so and spends nothing more on it.
+    # so the page says so.
     assert "Try again" in page
     assert "There is no version of this dish" not in page
-    assert stub.alternative_calls == []
 
 
 async def test_an_unchanged_dish_invents_no_changes(
@@ -664,17 +627,6 @@ def no_version(monkeypatch: pytest.MonkeyPatch) -> _StubLookupAgent:
     )
 
 
-async def test_a_dish_with_no_version_spends_nothing_looking_for_others(
-    client: AsyncClient, no_version: _StubLookupAgent
-) -> None:
-    """Other dishes are a question the visitor asks, not one the page answers unbidden."""
-    page = await _named(client)
-
-    assert no_version.alternative_calls == []
-    # Nothing was spent, but the way to ask is on the page.
-    assert 'action="/lookup/alternatives"' in page
-
-
 async def test_a_dish_with_no_version_reopens_in_the_editor(
     client: AsyncClient, no_version: _StubLookupAgent
 ) -> None:
@@ -703,26 +655,6 @@ async def test_a_dish_with_no_version_can_still_be_cooked(
     assert recipe.cooked == ["tomato", "parmesan"]
     # The assessment's own watch-list travels with it, so the steps can honour it.
     assert recipe.cautioned == ["onion"]
-
-
-async def test_a_dish_with_no_version_can_still_be_saved(
-    user_client: AsyncClient,
-    public_user: User,
-    session: AsyncSession,
-    no_version: _StubLookupAgent,
-) -> None:
-    state = _carried_state(await _named(user_client))
-
-    response = await user_client.post("/lookup/save", data={"state": state})
-
-    assert response.status_code == 303
-    saved = (
-        await session.execute(select(SavedMeal).where(SavedMeal.user_id == public_user.id))
-    ).scalar_one()
-    # Kept as the dish it is, under the verdict it earned — held, never vouched for.
-    assert saved.name == "spaghetti bolognese"
-    assert saved.verdict is SafetyLevel.AVOID
-    assert [item["name"] for item in saved.ingredients] == ["tomato", "parmesan"]
 
 
 # --- retrying a run that came up short --------------------------------------------
@@ -774,6 +706,29 @@ async def test_a_failed_retry_stays_on_the_page_it_was_pressed_from(
     assert "couldn&#39;t finish that step" in response.text
     # Still the version page, with its retry still on it.
     assert "Try again" in response.text
+
+
+async def test_a_retry_drops_the_recipe_written_for_the_old_version(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Steps cooked from the flagged ingredients must not sit under a version cleared of them."""
+    _stub_agent(
+        monkeypatch,
+        _StubLookupAgent(adapted=_adapted(outcome=RewriteOutcome.EXHAUSTED, changes=[])),
+    )
+    recipe = _StubRecipeAgent(["Simmer the tomato."])
+    monkeypatch.setattr(lookup, "build_recipe_agent", lambda *args: recipe)
+    state = _carried_state(await _named(client))
+    cooked = await client.post("/lookup/recipe", data={"state": state})
+    assert "Simmer the tomato." in cooked.text
+    _stub_agent(monkeypatch, _StubLookupAgent())
+
+    response = await client.post("/lookup/adapt", data={"state": _carried_state(cooked.text)})
+
+    assert response.status_code == 200
+    assert "Made histamine-safe." in response.text
+    assert "Simmer the tomato." not in response.text
+    assert "Write the recipe" in response.text
 
 
 # --- editing the version and checking it again ------------------------------------
@@ -828,62 +783,6 @@ async def test_an_edited_version_keeps_the_grounding_of_rows_left_alone(
     ]
 
 
-# --- the pivot to other dishes ----------------------------------------------------
-
-
-@pytest.fixture
-def dead_end(monkeypatch: pytest.MonkeyPatch) -> _StubLookupAgent:
-    """A run that came up short, which is when the pivot panel is offered."""
-    return _stub_agent(
-        monkeypatch,
-        _StubLookupAgent(adapted=_adapted(outcome=RewriteOutcome.EXHAUSTED, changes=[])),
-    )
-
-
-async def test_each_goal_is_one_press(client: AsyncClient, dead_end: _StubLookupAgent) -> None:
-    """Choosing is the whole interaction, so every goal submits the form by itself."""
-    page = await _named(client)
-
-    for option in AlternativeGoal:
-        assert f'type="submit" name="goal" value="{option.value}"' in markup(page)
-
-
-async def test_choosing_a_goal_renders_suggestions(
-    client: AsyncClient, dead_end: _StubLookupAgent
-) -> None:
-    state = _carried_state(await _named(client))
-
-    response = await client.post(
-        "/lookup/alternatives",
-        data={"state": state, "goal": AlternativeGoal.SAME_STYLE.value},
-    )
-
-    assert response.status_code == 200
-    assert "Courgette ribbon pasta" in response.text
-    # Picking one re-enters the flow, so it is checked from scratch like any dish.
-    assert 'action="/lookup/check"' in response.text
-
-
-async def test_a_goal_already_fetched_costs_no_second_call(
-    client: AsyncClient, dead_end: _StubLookupAgent
-) -> None:
-    state = _carried_state(await _named(client))
-    first = await client.post(
-        "/lookup/alternatives",
-        data={"state": state, "goal": AlternativeGoal.SAME_STYLE.value},
-    )
-
-    await client.post(
-        "/lookup/alternatives",
-        data={
-            "state": _carried_state(first.text),
-            "goal": AlternativeGoal.SAME_STYLE.value,
-        },
-    )
-
-    assert dead_end.alternative_calls == [AlternativeGoal.SAME_STYLE]
-
-
 # --- the recipe -------------------------------------------------------------------
 
 
@@ -913,69 +812,6 @@ async def test_a_failed_recipe_leaves_the_version_standing(
     assert response.status_code == 200
     assert "couldn&#39;t finish that step" in response.text
     assert "Courgette carries the sauce." in response.text
-
-
-# --- saving -----------------------------------------------------------------------
-
-
-async def test_an_anonymous_visitor_is_offered_the_account_not_the_save(
-    client: AsyncClient, agent: _StubLookupAgent
-) -> None:
-    page = await _named(client)
-
-    assert "Sign in to save this" in page
-    assert 'action="/lookup/save"' not in page
-
-
-async def test_saving_stores_the_version_and_opens_the_copy(
-    user_client: AsyncClient,
-    public_user: User,
-    session: AsyncSession,
-    agent: _StubLookupAgent,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        lookup, "build_recipe_agent", lambda *args: _StubRecipeAgent(["Boil.", "Toss."])
-    )
-    with_recipe = await user_client.post(
-        "/lookup/recipe", data={"state": _carried_state(await _named(user_client))}
-    )
-
-    response = await user_client.post(
-        "/lookup/save", data={"state": _carried_state(with_recipe.text)}
-    )
-
-    assert response.status_code == 303
-    saved = (
-        await session.execute(select(SavedMeal).where(SavedMeal.user_id == public_user.id))
-    ).scalar_one()
-    assert response.headers["location"] == f"/profile/meals/{saved.id}"
-    assert saved.source is SaveSource.LOOKUP
-    # Its own name, its own list, its own verdict — that is what will be cooked.
-    assert saved.name == "Spaghetti with Courgette"
-    assert saved.verdict is SafetyLevel.SAFE
-    assert [item["name"] for item in saved.ingredients] == ["courgette"]
-    # The recipe written on the result card rides into the save with it.
-    assert saved.recipe == ["Boil.", "Toss."]
-
-
-async def test_saving_the_same_result_twice_keeps_one_copy(
-    user_client: AsyncClient,
-    public_user: User,
-    session: AsyncSession,
-    agent: _StubLookupAgent,
-) -> None:
-    state = _carried_state(await _named(user_client))
-
-    await user_client.post("/lookup/save", data={"state": state})
-    await user_client.post("/lookup/save", data={"state": state})
-
-    rows = (
-        (await session.execute(select(SavedMeal).where(SavedMeal.user_id == public_user.id)))
-        .scalars()
-        .all()
-    )
-    assert len(rows) == 1
 
 
 # --- the carried state ------------------------------------------------------------
@@ -1008,16 +844,3 @@ async def test_a_public_deployment_offers_no_local_ollama(
 
     assert 'value="ollama" disabled' in markup(response.text)
     assert 'data-public-deployment="true"' in response.text
-
-
-async def test_the_shared_tier_is_closed_to_an_anonymous_visitor(client: AsyncClient) -> None:
-    response = await client.get("/lookup")
-
-    assert 'value="shared" disabled' in markup(response.text)
-    assert "Sign in</a> to use it." in response.text
-
-
-async def test_the_shared_tier_opens_once_signed_in(user_client: AsyncClient) -> None:
-    response = await user_client.get("/lookup")
-
-    assert 'value="shared" disabled' not in markup(response.text)

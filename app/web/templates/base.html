@@ -17,33 +17,18 @@
        form post cannot do; app.js is the settings panel and the usage tally. #}
     <script src="{{ url_for('static', path='vendor/htmx.min.js').path }}" defer></script>
     <script src="{{ url_for('static', path='app.js').path }}" defer></script>
-    {% block head %}{% endblock %}
   </head>
-  {# Read by app.js: the shared tier is the sensible default only where we pay the
-     bill, and a self-hoster's default is the Ollama they already run. #}
+  {# Read by app.js: a self-hoster's default provider is the Ollama they already run,
+     which a public deployment does not offer. #}
   <body data-public-deployment="{{ 'true' if public_deployment else 'false' }}">
     <header class="masthead">
       <div class="wrap">
         <a class="masthead__brand" href="{{ url_for('web.home').path }}">HistamineFighter</a>
-        {# The three destinations the home page offers as weapons, in the same words.
-           Safe meals keeps its place in the footer instead, since it is a library to
-           wander into rather than one of the three things the site is for. #}
         <nav class="masthead__nav" aria-label="Sections">
           {{ ui.nav_link(request, "/lookup", "check-a-dish") }}
-          {{ ui.nav_link(request, "/daily", "daily board") }}
+          {{ ui.nav_link(request, "/meals", "safe meals") }}
           {{ ui.nav_link(request, "/learn", "knowledge hub") }}
         </nav>
-        <div class="masthead__session">
-          {% if user %}
-            {{ ui.nav_link(request, "/profile", "saved") }}
-            <a class="masthead__account"
-               href="{{ url_for('web.account').path }}"
-               title="{{ user.email }}"
-               {% if request.url.path == "/account" %}aria-current="page"{% endif %}>{{ user.email }}</a>
-          {% else %}
-            {{ ui.nav_link(request, "/login", "sign in") }}
-          {% endif %}
-        </div>
       </div>
     </header>
 
