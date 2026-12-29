@@ -57,9 +57,8 @@ async def _create_database_and_schema() -> None:
     engine = create_async_engine(TEST_DATABASE_URL)
     try:
         async with engine.begin() as conn:
-            # The extensions the migrations install; create_all needs pg_trgm for its index.
+            # The extension the migration installs; create_all needs it for the trigram index.
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.run_sync(Base.metadata.create_all)
     finally:
         await engine.dispose()

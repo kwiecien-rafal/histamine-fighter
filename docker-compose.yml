@@ -1,6 +1,6 @@
 services:
   db:
-    image: pgvector/pgvector:pg16
+    image: postgres:16-bookworm
     environment:
       - POSTGRES_USER=histamine
       - POSTGRES_PASSWORD=histamine

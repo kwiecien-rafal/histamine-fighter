@@ -17,7 +17,6 @@ dependencies = [
     "langchain-anthropic>=1.4.4",
     "langchain-google-genai>=4.2.4",
     "langchain-ollama>=1.1.0",
-    "pgvector>=0.4.2",
     "slowapi>=0.1.9",
     "bcrypt>=4.2",
     "pyjwt>=2.10",
@@ -71,7 +70,3 @@ preserve_blank_lines = true
 [tool.mypy]
 strict = true
 python_version = "3.12"
-
-[[tool.mypy.overrides]]
-module = ["pgvector.*"]
-ignore_missing_imports = true
