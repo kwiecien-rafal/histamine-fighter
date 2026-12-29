@@ -2,13 +2,67 @@
 {% block title %}Histamine Fighter · Eating well with histamine intolerance{% endblock %}
 
 {% block content %}
-  <section class="stack">
-    <h1>Histamine Fighter: eating well with histamine intolerance</h1>
-    <p class="row">
-      <a class="button" href="{{ url_for('web.lookup').path }}">Check a dish</a>
-      <a class="button" href="{{ url_for('web.daily').path }}">See today's board</a>
-      <a class="button" href="{{ url_for('web.meals').path }}">Browse safe meals</a>
-    </p>
+  <section class="hero">
+    {# The wordmark is the heading: the descriptive version of it lives in <title>,
+       which is what a search result and a browser tab actually show. #}
+    <h1 class="hero__title">
+      Histamine
+      <br />
+      Fighter
+    </h1>
+    <div class="hero__pitch">
+      <p class="hero__lede">Open-source AI-driven meal suggestion app that helps you fight back against histamine.</p>
+      <ul class="hero__points plain-list">
+        <li>Bring your own frontier-model API key,</li>
+        <li>sign in for {{ SHARED_DAILY_LIMIT }} free checks a day,</li>
+        <li>or fork it from GitHub and run any model you like, locally.</li>
+      </ul>
+    </div>
+  </section>
+
+  {# Three tiles, written out rather than looped: the alt text is the wording drawn
+     into each picture, so a reader who cannot see the shield still gets the label
+     once and the caption once. The whole tile is the target, caption included. #}
+  <section class="weapons">
+    <h2 class="weapons__title">Choose your weapon</h2>
+    <ul class="weapons__rack plain-list">
+      <li class="weapon">
+        <a class="weapon__link" href="{{ url_for('web.lookup').path }}">
+          <img class="weapon__art"
+               src="{{ url_for('static', path='images/weapon-check-a-dish.png').path }}"
+               alt="Check a dish"
+               width="359"
+               height="631" />
+          <span class="weapon__note">
+            Name a dish. The verdict is computed from a curated ingredient index, never
+            guessed by a model.
+          </span>
+        </a>
+      </li>
+      <li class="weapon">
+        <a class="weapon__link" href="{{ url_for('web.daily').path }}">
+          <img class="weapon__art"
+               src="{{ url_for('static', path='images/weapon-daily-board.png').path }}"
+               alt="Daily board"
+               width="359"
+               height="631" />
+          <span class="weapon__note">Four safe meals, composed fresh every day and waiting for you.</span>
+        </a>
+      </li>
+      <li class="weapon">
+        <a class="weapon__link" href="{{ url_for('web.learn').path }}">
+          <img class="weapon__art"
+               src="{{ url_for('static', path='images/weapon-knowledge-hub.png').path }}"
+               alt="Knowledge hub"
+               width="359"
+               height="631" />
+          <span class="weapon__note">
+            What histamine is, why it causes trouble, and which foods to watch — every
+            answer cited.
+          </span>
+        </a>
+      </li>
+    </ul>
   </section>
 
   <section class="stack">
@@ -39,49 +93,5 @@
         <a href="{{ url_for('web.meals').path }}">Browse the safe meals instead</a>.
       </p>
     {% endif %}
-  </section>
-
-  <section class="stack">
-    <h2>How a check works</h2>
-    <ul class="grid plain-list">
-      <li class="card">
-        <h3>1. Name the dish</h3>
-        <p class="small muted">The model proposes the ingredients it expects to find.</p>
-      </li>
-      <li class="card">
-        <h3>2. Confirm the list</h3>
-        <p class="small muted">Add, rename or drop ingredients so the list matches what you will actually eat.</p>
-      </li>
-      <li class="card">
-        <h3>3. Read the verdict</h3>
-        <p class="small muted">
-          Safety is computed from a curated ingredient index, never decided by the model.
-          If the dish is risky, you also get swaps and other dishes to try.
-        </p>
-      </li>
-    </ul>
-    <p><a href="{{ url_for('web.lookup').path }}">Check a dish now →</a></p>
-  </section>
-
-  <section class="stack">
-    <h2>Elsewhere on the site</h2>
-    <ul class="grid plain-list">
-      <li class="card">
-        <h3>
-          {% if approved_total %}{{ approved_total }} meals checked and approved{% else %}
-            An open cookbook of checked meals{% endif %}
-        </h3>
-        <p class="small muted">Every one composed from the curated index and approved by a human.</p>
-        <p><a href="{{ url_for('web.meals').path }}">Browse the safe meals →</a></p>
-      </li>
-      <li class="card">
-        <h3>Learn the basics</h3>
-        <p class="small muted">
-          What histamine is, why it causes trouble, and which foods tend to be a problem.
-          Every answer is cited from curated sources.
-        </p>
-        <p><a href="{{ url_for('web.learn').path }}">Visit the Learn hub →</a></p>
-      </li>
-    </ul>
   </section>
 {% endblock %}

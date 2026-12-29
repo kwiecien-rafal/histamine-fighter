@@ -24,23 +24,26 @@
   <body data-public-deployment="{{ 'true' if public_deployment else 'false' }}">
     <header class="masthead">
       <div class="wrap">
-        <a class="masthead__brand" href="{{ url_for('web.home').path }}">Histamine Fighter</a>
-        <nav>
-          {{ ui.nav_link(request, "/", "Home") }}
-          {{ ui.nav_link(request, "/lookup", "Check a dish") }}
-          {{ ui.nav_link(request, "/daily", "Today's meals") }}
-          {{ ui.nav_link(request, "/meals", "Safe meals") }}
-          {{ ui.nav_link(request, "/learn", "Learn") }}
+        <a class="masthead__brand" href="{{ url_for('web.home').path }}">HistamineFighter</a>
+        {# The three destinations the home page offers as weapons, in the same words.
+           Safe meals keeps its place in the footer instead, since it is a library to
+           wander into rather than one of the three things the site is for. #}
+        <nav class="masthead__nav" aria-label="Sections">
+          {{ ui.nav_link(request, "/lookup", "check-a-dish") }}
+          {{ ui.nav_link(request, "/daily", "daily board") }}
+          {{ ui.nav_link(request, "/learn", "knowledge hub") }}
+        </nav>
+        <div class="masthead__session">
           {% if user %}
-            {{ ui.nav_link(request, "/profile", "Saved") }}
+            {{ ui.nav_link(request, "/profile", "saved") }}
             <a class="masthead__account"
                href="{{ url_for('web.account').path }}"
                title="{{ user.email }}"
                {% if request.url.path == "/account" %}aria-current="page"{% endif %}>{{ user.email }}</a>
           {% else %}
-            {{ ui.nav_link(request, "/login", "Sign in") }}
+            {{ ui.nav_link(request, "/login", "sign in") }}
           {% endif %}
-        </nav>
+        </div>
       </div>
     </header>
 
@@ -65,6 +68,7 @@
         </p>
         <p>
           An open-source portfolio project · MIT license ·
+          <a href="{{ url_for('web.meals').path }}">Safe meals</a> ·
           <a href="https://github.com/kwiecien-rafal/histamine-fighter">GitHub</a> ·
           <a href="{{ url_for('web.privacy').path }}">Privacy</a> ·
           <a href="{{ url_for('web.terms').path }}">Terms</a>

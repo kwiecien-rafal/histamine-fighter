@@ -11,6 +11,8 @@
   --caution: #8a4b0a;
   --caution-soft: #fdf3e6;
   --danger: #8f2d20;
+  --masthead: #6bbb9d;
+  --masthead-line: #3f8b71;
   --radius: 4px;
   --gap: 1rem;
   --measure: 62rem;
@@ -132,35 +134,56 @@ a:hover {
 /* --- header and footer -------------------------------------------------- */
 
 .masthead {
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--masthead);
+  color: var(--ink);
 }
 
+/* The brand takes the auto margin, so the sections sit at the right edge and the
+   account slot sits beyond them, behind a rule that marks it as a different kind
+   of thing. Both groups wrap under the brand on a narrow screen. */
 .masthead .wrap {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding-block: 0.75rem;
+  gap: 0.5rem 1.25rem;
+  padding-block: 0.85rem;
 }
 
 .masthead__brand {
-  font-weight: 600;
+  margin-right: auto;
+  font-size: 1.375rem;
+  font-weight: 700;
   color: var(--ink);
   text-decoration: none;
 }
 
-.masthead nav {
+.masthead__nav,
+.masthead__session {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
+  align-items: baseline;
+  gap: 0.5rem 1.25rem;
   font-size: 0.9375rem;
 }
 
-.masthead nav a[aria-current="page"] {
+.masthead__session {
+  padding-left: 1.25rem;
+  border-left: 1px solid var(--masthead-line);
+}
+
+.masthead a {
   color: var(--ink);
+  text-decoration: none;
+}
+
+.masthead__nav a {
   font-weight: 600;
+}
+
+.masthead a:hover,
+.masthead a[aria-current="page"] {
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
 }
 
 .masthead__account {
@@ -568,4 +591,150 @@ details[open] summary {
 
 .ingredients legend .muted {
   font-weight: normal;
+}
+
+/* --- the home page ------------------------------------------------------ */
+
+/* The wordmark and the pitch, side by side, centred on each other so the lede sits
+   against the middle of the two-line title rather than its top. */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 1.5rem 2.5rem;
+  padding-block: 1.5rem 2rem;
+}
+
+.hero__title {
+  margin: 0;
+  font-size: clamp(2.75rem, 9vw, 5.5rem);
+  line-height: 0.95;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+
+.hero__lede {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  margin-bottom: 0;
+}
+
+.hero__points {
+  margin-top: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.hero__points > li {
+  position: relative;
+  padding-left: 1.1rem;
+}
+
+.hero__points > li::before {
+  content: ">";
+  position: absolute;
+  left: 0;
+  color: var(--accent);
+}
+
+/* One shield width drives the rack: the art, the caption under it, and how far the
+   middle one hangs are all read off it, so the three stay in proportion at every
+   viewport. The art is 359x631 — far taller than it is wide — so it has to stay
+   narrow or a row of three becomes a wall. */
+.weapons {
+  --shield: clamp(5.5rem, 15vw, 10rem);
+  text-align: center;
+}
+
+.weapons__title {
+  font-size: clamp(1.25rem, 4vw, 1.875rem);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 2rem;
+}
+
+/* Three shields, the middle one hanging lower so the row reads as a rack. The drop is
+   a fraction of the shield rather than a fixed length, so it stays visibly a stagger
+   as the art shrinks instead of fading into the gap. */
+.weapons__rack {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-items: start;
+  gap: 1rem 1.5rem;
+}
+
+.weapons__rack > .weapon:nth-child(2) {
+  margin-top: calc(var(--shield) * 0.45);
+}
+
+/* The whole shield is the target, caption included. */
+.weapon__link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.weapon__art {
+  display: block;
+  width: 100%;
+  max-width: var(--shield);
+  height: auto;
+  margin: 0 auto;
+  transition: transform 0.15s ease;
+}
+
+/* Picking one up: the shield grows a little, and nothing around it moves, because the
+   grid row was already sized for the untransformed art. */
+.weapon__link:hover .weapon__art,
+.weapon__link:focus-visible .weapon__art {
+  transform: scale(1.07);
+}
+
+.weapon__note {
+  display: block;
+  max-width: 15rem;
+  margin: 0.85rem auto 0;
+  font-size: 0.9375rem;
+  color: var(--ink-muted);
+}
+
+.weapon__link:hover .weapon__note {
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weapon__art {
+    transition: none;
+  }
+
+  .weapon__link:hover .weapon__art,
+  .weapon__link:focus-visible .weapon__art {
+    transform: none;
+  }
+}
+
+/* The wordmark stops sitting beside the pitch well before the shields stop sitting
+   beside each other: a 5.5rem title needs the room, three small shields do not. */
+@media (max-width: 48rem) {
+  .hero {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+}
+
+/* Only down here is a row of three genuinely too tight. Stacked, the stagger means
+   nothing and the art can afford to be bigger again. */
+@media (max-width: 30rem) {
+  .weapons {
+    --shield: 11rem;
+  }
+
+  .weapons__rack {
+    grid-template-columns: 1fr;
+    gap: 2rem;
+  }
+
+  .weapons__rack > .weapon:nth-child(2) {
+    margin-top: 0;
+  }
 }

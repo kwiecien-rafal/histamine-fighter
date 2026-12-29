@@ -99,6 +99,10 @@ templates.env.globals["DEFAULT_MODELS"] = DEFAULT_MODELS
 templates.env.globals["MAX_INGREDIENTS"] = MAX_CONFIRMED_INGREDIENTS
 templates.env.globals["MAX_INGREDIENT_CHARS"] = MAX_INGREDIENT_CHARS
 
+# The home page advertises the shared tier's daily allowance. Read off settings so the
+# promise on the landing page and the ceiling the quota enforces cannot disagree.
+templates.env.globals["SHARED_DAILY_LIMIT"] = settings.shared_user_daily_limit
+
 
 def board_date(value: date) -> str:
     """A board's calendar date, as 'Friday, 28 August 2026'."""

@@ -11,8 +11,8 @@ from datetime import UTC, datetime, timedelta
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.enums import ApprovalStatus
-from tests.web.factories import add_curated_meal, add_daily_suggestion
+from app.config import settings
+from tests.web.factories import add_daily_suggestion
 
 
 async def test_home_renders_without_any_data(client: AsyncClient) -> None:
@@ -20,7 +20,7 @@ async def test_home_renders_without_any_data(client: AsyncClient) -> None:
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert "Histamine Fighter: eating well with histamine intolerance" in response.text
+    assert "Choose your weapon" in response.text
     assert "hasn't been set yet" in response.text
 
 
@@ -53,14 +53,22 @@ async def test_home_counts_down_to_a_locked_board(
     assert "unlocks at" in response.text
 
 
-async def test_home_counts_only_approved_meals(client: AsyncClient, session: AsyncSession) -> None:
-    await add_curated_meal(session, name="Approved salad")
-    await add_curated_meal(session, name="Pending bake", approval_status=ApprovalStatus.PENDING)
-
+async def test_home_offers_the_three_weapons(client: AsyncClient) -> None:
+    """The rack is the home page's navigation, so each shield must reach its page."""
     response = await client.get("/")
 
     assert response.status_code == 200
-    assert "1 meals checked and approved" in response.text
+    for path in ("/lookup", "/daily", "/learn"):
+        assert f'href="{path}"' in response.text, path
+    assert 'alt="Check a dish"' in response.text
+    assert "/static/images/weapon-check-a-dish.png" in response.text
+
+
+async def test_home_promises_the_quota_the_shared_tier_enforces(client: AsyncClient) -> None:
+    response = await client.get("/")
+
+    assert response.status_code == 200
+    assert f"sign in for {settings.shared_user_daily_limit} free checks a day" in response.text
 
 
 async def test_privacy_page_renders(client: AsyncClient) -> None:
@@ -120,6 +128,13 @@ async def test_stylesheet_is_served_from_the_static_mount(client: AsyncClient) -
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/css")
+
+
+async def test_weapon_art_is_served_from_the_static_mount(client: AsyncClient) -> None:
+    response = await client.get("/static/images/weapon-check-a-dish.png")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
 
 
 async def test_robots_txt_keeps_crawlers_out_of_the_admin_area(client: AsyncClient) -> None:
