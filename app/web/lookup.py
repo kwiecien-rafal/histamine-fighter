@@ -242,6 +242,7 @@ async def adapt_result(
         # one on the page; taking both keeps the two halves of the page in step.
         current.result = assessment
         current.adapted = adapted
+        current.recipe = None
     except _STEP_FAILURES as exc:
         return _safe_page(request, current, error=_failure_message(exc))
     return _safe_page(

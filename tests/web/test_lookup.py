@@ -711,6 +711,29 @@ async def test_a_failed_retry_stays_on_the_page_it_was_pressed_from(
     assert "Try again" in response.text
 
 
+async def test_a_retry_drops_the_recipe_written_for_the_old_version(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Steps cooked from the flagged ingredients must not sit under a version cleared of them."""
+    _stub_agent(
+        monkeypatch,
+        _StubLookupAgent(adapted=_adapted(outcome=RewriteOutcome.EXHAUSTED, changes=[])),
+    )
+    recipe = _StubRecipeAgent(["Simmer the tomato."])
+    monkeypatch.setattr(lookup, "build_recipe_agent", lambda *args: recipe)
+    state = _carried_state(await _named(client))
+    cooked = await client.post("/lookup/recipe", data={"state": state})
+    assert "Simmer the tomato." in cooked.text
+    _stub_agent(monkeypatch, _StubLookupAgent())
+
+    response = await client.post("/lookup/adapt", data={"state": _carried_state(cooked.text)})
+
+    assert response.status_code == 200
+    assert "Made histamine-safe." in response.text
+    assert "Simmer the tomato." not in response.text
+    assert "Write the recipe" in response.text
+
+
 # --- editing the version and checking it again ------------------------------------
 
 
