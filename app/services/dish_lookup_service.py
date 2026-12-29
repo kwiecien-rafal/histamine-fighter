@@ -9,8 +9,6 @@ from app.agents.recipe import RecipeAgent
 from app.schemas.meal import (
     AdaptedDish,
     CautionedIngredient,
-    DishAlternativesRequest,
-    DishAlternativesResponse,
     DishAssessmentRequest,
     DishAssessmentResponse,
     DishLookupRequest,
@@ -23,7 +21,7 @@ from app.schemas.meal import (
 
 
 class DishLookupService:
-    """The dish-lookup flow: propose, assess, adapt, recipe, alternatives."""
+    """The dish-lookup flow: propose, assess, adapt, recipe."""
 
     async def propose(
         self,
@@ -75,20 +73,4 @@ class DishLookupService:
                 CautionedIngredient(name=item.ingredient, note=item.note)
                 for item in payload.advisories
             ],
-        )
-
-    async def alternatives(
-        self,
-        payload: DishAlternativesRequest,
-        *,
-        agent: DishLookupAgent,
-    ) -> DishAlternativesResponse:
-        """Suggest other dishes for a goal when the assessed one cannot be rescued."""
-        # Both ingredient lists are client-asserted: they only steer the suggestion
-        # prompt, and every picked suggestion is fully re-vetted via propose/assess.
-        return await agent.alternatives(
-            dish=payload.dish,
-            goal=payload.goal,
-            avoid_ingredients=payload.avoid_ingredients,
-            prefer_ingredients=payload.prefer_ingredients,
         )

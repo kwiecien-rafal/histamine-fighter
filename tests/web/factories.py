@@ -8,11 +8,8 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.embeddings import EMBEDDING_DIM
 from app.enums import ApprovalStatus, MealType
 from app.models import CuratedMeal
-
-ZERO_VECTOR = [0.0] * EMBEDDING_DIM
 
 
 async def add_curated_meal(
@@ -35,7 +32,6 @@ async def add_curated_meal(
         unverified_ingredients=[],
         cautioned_ingredients=cautioned or [],
         approval_status=approval_status,
-        embedding=ZERO_VECTOR,
     )
     # now() is transaction-scoped in Postgres, so an explicit stamp is the only way
     # to give a batch of rows a deterministic browse order.

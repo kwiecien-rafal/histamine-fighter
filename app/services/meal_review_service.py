@@ -13,7 +13,6 @@ from uuid import UUID
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer
 
 from app.enums import ApprovalStatus
 from app.models import CuratedMeal
@@ -35,7 +34,6 @@ class MealReviewService:
             select(CuratedMeal)
             .where(CuratedMeal.approval_status == status)
             .order_by(CuratedMeal.created_at.asc(), CuratedMeal.id.asc())
-            .options(defer(CuratedMeal.embedding))
             .limit(self.default_limit)
         )
         return list((await self._session.execute(stmt)).scalars().all())

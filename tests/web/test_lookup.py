@@ -15,7 +15,6 @@ from httpx import AsyncClient
 from app.config import settings
 from app.enums import (
     AdaptationAction,
-    AlternativeGoal,
     CulinaryRole,
     DishIntegrity,
     RewriteOutcome,
@@ -28,8 +27,6 @@ from app.schemas.meal import (
     Advisory,
     CautionedIngredient,
     ConfirmedIngredient,
-    DishAlternative,
-    DishAlternativesResponse,
     DishAssessmentResponse,
     IngredientAssessment,
     IngredientChange,
@@ -76,7 +73,6 @@ def _assessment(
     """An assessed dish that cannot keep its identity, unless a test says otherwise."""
     return DishAssessmentResponse(
         dish=dish,
-        dish_style="hearty tomato pasta dish",
         verdict=SafetyLevel.AVOID,
         explanation="Tomato is recorded as incompatible.",
         adaptations=adaptations
@@ -157,7 +153,6 @@ class _StubLookupAgent:
         self._failing = failing
         self._failure = failure or LLMInvocationError("the model would not answer")
         self._adapted = adapted
-        self.alternative_calls: list[AlternativeGoal] = []
         self.propose_calls: list[str] = []
         self.assessed: list[ConfirmedIngredient] = []
         self.adapted_from: list[ConfirmedIngredient] = []
@@ -202,22 +197,6 @@ class _StubLookupAgent:
             raise self._failure
         self.adapted_from = ingredients
         return self._adapted or _adapted(dish=assessment.dish)
-
-    async def alternatives(
-        self,
-        dish: str,
-        goal: AlternativeGoal,
-        avoid_ingredients: list[str],
-        prefer_ingredients: list[str] | None = None,
-    ) -> DishAlternativesResponse:
-        self.alternative_calls.append(goal)
-        return DishAlternativesResponse(
-            dish=dish,
-            goal=goal,
-            alternatives=[DishAlternative(name="Courgette ribbon pasta", pitch="Fresh and herby.")],
-            model="stub/model",
-            usage=_usage("alternatives", 200, 20),
-        )
 
 
 class _StubRecipeAgent:
@@ -589,19 +568,10 @@ async def test_a_dish_that_needed_nothing_is_titled_as_itself(
     assert "by HF" not in page
 
 
-async def test_an_adapted_dish_is_offered_no_pivot(
-    client: AsyncClient, agent: _StubLookupAgent
-) -> None:
-    page = await _named(client)
-
-    # There is a dish to cook, so suggesting other ones would only be noise.
-    assert "Find something else" not in page
-
-
 async def test_an_exhausted_run_offers_a_retry_and_claims_nothing(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub = _stub_agent(
+    _stub_agent(
         monkeypatch,
         _StubLookupAgent(adapted=_adapted(outcome=RewriteOutcome.EXHAUSTED, changes=[])),
     )
@@ -609,10 +579,9 @@ async def test_an_exhausted_run_offers_a_retry_and_claims_nothing(
     page = await _named(client)
 
     # Running out of attempts is not the same claim as the dish being impossible,
-    # so the page says so and spends nothing more on it.
+    # so the page says so.
     assert "Try again" in page
     assert "There is no version of this dish" not in page
-    assert stub.alternative_calls == []
 
 
 async def test_an_unchanged_dish_invents_no_changes(
@@ -659,17 +628,6 @@ def no_version(monkeypatch: pytest.MonkeyPatch) -> _StubLookupAgent:
             )
         ),
     )
-
-
-async def test_a_dish_with_no_version_spends_nothing_looking_for_others(
-    client: AsyncClient, no_version: _StubLookupAgent
-) -> None:
-    """Other dishes are a question the visitor asks, not one the page answers unbidden."""
-    page = await _named(client)
-
-    assert no_version.alternative_calls == []
-    # Nothing was spent, but the way to ask is on the page.
-    assert 'action="/lookup/alternatives"' in page
 
 
 async def test_a_dish_with_no_version_reopens_in_the_editor(
@@ -803,62 +761,6 @@ async def test_an_edited_version_keeps_the_grounding_of_rows_left_alone(
         ("courgette", "vegetable"),
         ("cheddar", None),
     ]
-
-
-# --- the pivot to other dishes ----------------------------------------------------
-
-
-@pytest.fixture
-def dead_end(monkeypatch: pytest.MonkeyPatch) -> _StubLookupAgent:
-    """A run that came up short, which is when the pivot panel is offered."""
-    return _stub_agent(
-        monkeypatch,
-        _StubLookupAgent(adapted=_adapted(outcome=RewriteOutcome.EXHAUSTED, changes=[])),
-    )
-
-
-async def test_each_goal_is_one_press(client: AsyncClient, dead_end: _StubLookupAgent) -> None:
-    """Choosing is the whole interaction, so every goal submits the form by itself."""
-    page = await _named(client)
-
-    for option in AlternativeGoal:
-        assert f'type="submit" name="goal" value="{option.value}"' in markup(page)
-
-
-async def test_choosing_a_goal_renders_suggestions(
-    client: AsyncClient, dead_end: _StubLookupAgent
-) -> None:
-    state = _carried_state(await _named(client))
-
-    response = await client.post(
-        "/lookup/alternatives",
-        data={"state": state, "goal": AlternativeGoal.SAME_STYLE.value},
-    )
-
-    assert response.status_code == 200
-    assert "Courgette ribbon pasta" in response.text
-    # Picking one re-enters the flow, so it is checked from scratch like any dish.
-    assert 'action="/lookup/check"' in response.text
-
-
-async def test_a_goal_already_fetched_costs_no_second_call(
-    client: AsyncClient, dead_end: _StubLookupAgent
-) -> None:
-    state = _carried_state(await _named(client))
-    first = await client.post(
-        "/lookup/alternatives",
-        data={"state": state, "goal": AlternativeGoal.SAME_STYLE.value},
-    )
-
-    await client.post(
-        "/lookup/alternatives",
-        data={
-            "state": _carried_state(first.text),
-            "goal": AlternativeGoal.SAME_STYLE.value,
-        },
-    )
-
-    assert dead_end.alternative_calls == [AlternativeGoal.SAME_STYLE]
 
 
 # --- the recipe -------------------------------------------------------------------

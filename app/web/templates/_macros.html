@@ -26,8 +26,6 @@
 
 {% set CULINARY_ROLE_LABELS = {"core": "core to the dish", "supporting": "supporting", "seasoning": "seasoning"} %}
 
-{% set ALTERNATIVE_GOAL_LABELS = {"any_meal": "Just a good meal", "same_style": "Same style of dish", "similar_flavours": "Similar flavours"} %}
-
 {#
   What a rewrite attempt came to, as the one line the result card leads with. Keyed on
   the outcome and the verdict together, since the same outcome reads differently at
@@ -101,11 +99,6 @@
 
 {% macro culinary_role_label(value) -%}
   {{ CULINARY_ROLE_LABELS.get(value, value) }}
-{%- endmacro %}
-
-
-{% macro alternative_goal_label(value) -%}
-  {{ ALTERNATIVE_GOAL_LABELS.get(value, value) }}
 {%- endmacro %}
 
 
@@ -256,71 +249,6 @@
     {% set tone, note = SAFETY_LABELS[item.safety.value].tone, "" %}
   {% endif %}
   <li class="{{ ('badge ' ~ tone) | trim }}">{{ item.name }}{% if note %} · {{ note }}{% endif %}</li>
-{%- endmacro %}
-
-
-{#
-  The pivot panel: pick a goal, then the suggestions that came back. Offered when the
-  dish cannot be kept, so the page writes its own heading and intro and everything
-  below that is identical wherever it appears.
-#}
-{% macro alternatives_panel(state_json, goals, goal, suggestions, cta="Check this one instead") -%}
-  {# One button per goal rather than a picker and a submit: choosing is the whole
-     interaction, so it takes one press. The assessment still travels once — it is the
-     form's own hidden field, and the goal rides along as the pressed button's value.
-     The fieldset is what the request disables, so a second goal cannot be pressed
-     while the first is still being answered, and it leaves the state field alone. #}
-  <form class="stack"
-        method="post"
-        action="{{ url_for('web.lookup_alternatives').path }}"
-        hx-disabled-elt="find fieldset">
-    <input type="hidden" name="state" value="{{ state_json }}" />
-    <fieldset class="field field--wide">
-      <legend>What are you after?</legend>
-      <p class="row">
-        {% for option in goals %}
-          <button class="button"
-                  type="submit"
-                  name="goal"
-                  value="{{ option.value }}"
-                  {% if option == goal %}aria-current="true"{% endif %}>
-            {{ alternative_goal_label(option.value) }}
-          </button>
-        {% endfor %}
-        <span class="busy small muted">Looking for ideas…</span>
-      </p>
-    </fieldset>
-  </form>
-
-  {% if suggestions is not none %}
-    {% if suggestions.alternatives %}
-      <ul class="stack plain-list">
-        {% for item in suggestions.alternatives %}
-          <li class="notice stack">
-            <div class="row">
-              <strong>{{ item.name }}</strong>
-              {% if item.source == "verified" %}
-                <span class="badge badge--ok"
-                      title="One of the meals composed from the index and approved by a human.">From our kitchen</span>
-              {% endif %}
-            </div>
-            {% if item.pitch %}<p class="small muted">{{ item.pitch }}</p>{% endif %}
-            {# Every suggestion, whatever its source, is re-checked from scratch on
-               the way through — a suggested name is an idea, never a verdict. #}
-            <form method="post"
-                  action="{{ url_for('web.lookup_check').path }}"
-                  hx-disabled-elt="find button">
-              <input type="hidden" name="dish" value="{{ item.name }}" />
-              <button class="button" type="submit">{{ cta }}</button>
-              <span class="busy small muted">Working on it…</span>
-            </form>
-          </li>
-        {% endfor %}
-      </ul>
-    {% else %}
-      <p class="notice">Nothing came back for that goal. Try another one.</p>
-    {% endif %}
-  {% endif %}
 {%- endmacro %}
 
 

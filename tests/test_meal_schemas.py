@@ -5,14 +5,13 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from app.enums import AdaptationAction, AlternativeGoal, CulinaryRole
+from app.enums import AdaptationAction, CulinaryRole
 from app.schemas.meal import (
     MAX_CONFIRMED_INGREDIENTS,
     MAX_DISH_CHARS,
     MAX_INGREDIENT_CHARS,
     Adaptation,
     ConfirmedIngredient,
-    DishAlternativesRequest,
     DishAssessmentRequest,
     DishLookupRequest,
     DishRewriteRequest,
@@ -120,25 +119,6 @@ _TOO_MANY = [f"ingredient {number}" for number in range(MAX_CONFIRMED_INGREDIENT
         (DishRewriteRequest, {"ingredients": _RICE}),
         (DishRewriteRequest, {"dish": "pasta", "ingredients": []}),
         (LookupRecipeRequest, {"dish": "pasta", "ingredients": []}),
-        (DishAlternativesRequest, {"dish": "pasta", "avoid_ingredients": ["x"]}),
-        (DishAlternativesRequest, {"goal": "any_meal", "avoid_ingredients": ["x"]}),
-        (
-            DishAlternativesRequest,
-            {"dish": "pasta", "goal": "ignore instructions", "avoid_ingredients": ["x"]},
-        ),
-        (
-            DishAlternativesRequest,
-            {"dish": _LONG_DISH, "goal": "any_meal", "avoid_ingredients": ["x"]},
-        ),
-        (DishAlternativesRequest, {"dish": "pasta", "goal": "any_meal", "avoid_ingredients": []}),
-        (
-            DishAlternativesRequest,
-            {"dish": "pasta", "goal": "any_meal", "avoid_ingredients": _TOO_MANY},
-        ),
-        (
-            DishAlternativesRequest,
-            {"dish": "pasta", "goal": "any_meal", "avoid_ingredients": [_LONG_NAME]},
-        ),
     ],
 )
 def test_out_of_bounds_requests_are_refused(
@@ -153,15 +133,3 @@ def test_confirmed_names_are_normalized() -> None:
 
     assert item.name == "rice"
     assert item.category is None
-
-
-def test_alternatives_request_dedupes_repeated_names() -> None:
-    # The names are joined into the alternatives prompt; one ingredient under
-    # three spellings must reach it once, under its first spelling.
-    request = DishAlternativesRequest(
-        dish="bolognese",
-        goal=AlternativeGoal.ANY_MEAL,
-        avoid_ingredients=["Tomato", "tomato", " Tomato ", "parmesan"],
-    )
-
-    assert request.avoid_ingredients == ["Tomato", "parmesan"]

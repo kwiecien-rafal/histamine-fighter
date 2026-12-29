@@ -1,29 +1,20 @@
 """ORM model for the curated, admin-approved meal pool.
 
 Each row is a meal an admin wrote by hand, checked in code against the ingredient
-index, and approved. Retrieval (MealService) reads the approved rows by vector
-similarity. No safety verdict is stored here: membership in the approved pool is
-the verified signal, so similarity over the pool degrades to pure relevance ranking.
+index, and approved. The public pages read only the approved rows. No safety verdict
+is stored here: membership in the approved pool is the verified signal.
 """
 
-from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, Enum, String, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, enum_values
 from app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
-from app.embeddings import EMBEDDING_DIM
 from app.enums import ApprovalStatus, MealType
-
-
-def meal_embedding_text(name: str, description: str, tags: Sequence[str]) -> str:
-    """The text a meal is embedded from: name, description, and tags joined."""
-    return " ".join([name, description, *tags]).strip()
 
 
 class CuratedMeal(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -76,7 +67,6 @@ class CuratedMeal(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     approved_by: Mapped[str | None] = mapped_column(default=None)
-    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
 
     def __repr__(self) -> str:
         return f"<CuratedMeal {self.name!r} ({self.meal_type}): {self.approval_status}>"

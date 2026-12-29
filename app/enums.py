@@ -68,8 +68,8 @@ class DishIntegrity(StrEnum):
     """Whether a dish keeps its identity after its adaptations are applied.
 
     ``altered`` sits between the two extremes: a core ingredient had to change but
-    a workable version remains, so the pivot is offered with softer wording than
-    the dead end ``lost`` describes.
+    a workable version remains. ``lost`` is the dead end: a core ingredient has no
+    safe swap, so no rewrite is attempted.
     """
 
     PRESERVED = "preserved"
@@ -90,14 +90,6 @@ class RewriteOutcome(StrEnum):
     UNCHANGED = "unchanged"
     IMPOSSIBLE = "impossible"
     EXHAUSTED = "exhausted"
-
-
-class AlternativeGoal(StrEnum):
-    """What the user is after when a dish cannot be adapted."""
-
-    ANY_MEAL = "any_meal"
-    SAME_STYLE = "same_style"
-    SIMILAR_FLAVOURS = "similar_flavours"
 
 
 class HistamineMechanism(StrEnum):

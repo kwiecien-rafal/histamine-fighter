@@ -1,30 +1,17 @@
-"""Retrieval over the curated, admin-approved meal pool (the meal RAG read side).
+"""The curated meal pool: what the public pages read, and what the admin panel writes.
 
-``search`` embeds the query and returns the nearest *approved* meals by cosine
-similarity, dropping matches below a floor so a thin pool returns nothing rather
-than weak neighbours, so the caller (alternatives) then falls back to generation.
-Membership in the approved pool is what makes similarity safe here: every row is
-verified, so similarity degrades to pure relevance ranking. An exact distance scan
-is used (no ANN index) because the pool is small, so it is both faster and exact.
-The embedder is injected so a test can pass a deterministic stand-in without
-loading the model.
+Public reads return approved rows only. A hand-written or edited meal is checked against
+the ingredient index before it is stored, and stays pending until an admin approves it.
 """
 
-from collections.abc import Collection
-from dataclasses import dataclass
 from uuid import UUID
 
 import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer
 
-from app.core.normalization import normalize_ingredient_name
-from app.core.term_match import TermMatcher
-from app.embeddings import Embedder
 from app.enums import ApprovalStatus, MealType
 from app.models import CuratedMeal
-from app.models.curated_meal import meal_embedding_text
 from app.schemas.admin import AdminMealCreate, AdminMealUpdate
 from app.schemas.meal import (
     CautionedIngredient,
@@ -43,158 +30,14 @@ from app.services.meal_edit import (
 log = structlog.get_logger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
-class MealMatch:
-    """A retrieved meal and its cosine similarity to the query (1.0 = identical)."""
-
-    meal: CuratedMeal
-    similarity: float
-
-
-@dataclass(frozen=True, slots=True)
-class _ExcludeTerms:
-    """Exclude terms prepared once per query, then matched per meal ingredient.
-
-    A category matches exactly (it is a controlled vocabulary). An ingredient
-    *name* matches by token-set containment via the shared :class:`TermMatcher`,
-    so avoiding "tomato sauce" still drops a meal listing "tomato", and avoiding
-    "wine" drops "red wine" without "egg" dropping "eggplant" (distinct single
-    tokens). Lexical, not semantic; resolving both sides through the ingredient
-    index is a deliberate future upgrade.
-    """
-
-    exact: frozenset[str]
-    names: TermMatcher
-
-    @classmethod
-    def from_terms(cls, terms: Collection[str]) -> "_ExcludeTerms":
-        keys = [key for term in terms if (key := normalize_ingredient_name(term))]
-        return cls(frozenset(keys), TermMatcher.from_terms(keys))
-
-    def matches(self, name: str, category: str) -> bool:
-        if category and category in self.exact:
-            return True
-        return bool(name) and self.names.matched(name)
-
-
 class MealService:
-    """Reads the approved meal pool by similarity, and stores hand-written pending meals.
+    """Reads the approved meal pool, and stores hand-written pending meals.
 
     Never commits.
     """
 
-    default_k = 5
-    # The pool is verified-safe by construction, so similarity here is pure
-    # relevance, not a safety signal. The floor keeps a weak long-tail neighbour
-    # from surfacing as a confident "from our kitchen" pick. The caller falls back
-    # to generation instead. Tied to the embedding model, so re-tune via the meal
-    # retrieval eval if the model changes.
-    default_min_similarity = 0.75
-    # Queries are dish names or short flavour-term lists, so this is generous:
-    # anything longer is a caller bug, not a real query, and must not run as an
-    # oversized embed.
-    max_query_length = 512
-
-    def __init__(
-        self,
-        session: AsyncSession,
-        embedder: Embedder,
-        *,
-        min_similarity: float | None = None,
-    ) -> None:
+    def __init__(self, session: AsyncSession) -> None:
         self._session = session
-        self._embedder = embedder
-        self._min_similarity = (
-            self.default_min_similarity if min_similarity is None else min_similarity
-        )
-
-    async def search(
-        self,
-        query: str,
-        *,
-        meal_type: MealType | None = None,
-        k: int | None = None,
-        exclude: Collection[str] = (),
-    ) -> list[MealMatch]:
-        """Return the k most similar approved meals above the floor, best first."""
-        if k is not None and k < 1:
-            raise ValueError(f"k must be >= 1, got {k}")
-        text = query.strip()
-        if len(text) > self.max_query_length:
-            raise ValueError(f"query exceeds {self.max_query_length} characters: got {len(text)}")
-        if not text:
-            return []
-        limit = self.default_k if k is None else k
-        exclusions = _ExcludeTerms.from_terms(exclude)
-
-        vector = await self._embedder.embed_query(text)
-        distance = CuratedMeal.embedding.cosine_distance(vector)
-        stmt = (
-            select(CuratedMeal, distance.label("distance"))
-            .where(CuratedMeal.approval_status == ApprovalStatus.APPROVED)
-            .order_by(distance)
-            # The vector is only needed for the SQL distance, never in Python.
-            .options(defer(CuratedMeal.embedding))
-        )
-        if meal_type is not None:
-            stmt = stmt.where(CuratedMeal.meal_type == meal_type)
-
-        # Filter and cap in Python, not via SQL LIMIT: an excluded meal must not
-        # consume a slot, and the floor stops the ordered scan as soon as a row
-        # falls below it. The pool is small, so reading the ordered rows is as
-        # cheap as the exact, ANN-free scan it already is.
-        matches: list[MealMatch] = []
-        above_floor = 0
-        for meal, dist in (await self._session.execute(stmt)).all():
-            similarity = 1.0 - float(dist)
-            if similarity < self._min_similarity:
-                break
-            above_floor += 1
-            if self._is_excluded(meal, exclusions):
-                continue
-            matches.append(MealMatch(meal, similarity))
-            if len(matches) == limit:
-                break
-
-        log.debug(
-            "meal.search",
-            query=text[:80],
-            meal_type=meal_type,
-            kept=len(matches),
-            above_floor=above_floor,
-        )
-        return matches
-
-    async def random_sample(
-        self,
-        *,
-        meal_type: MealType | None = None,
-        k: int | None = None,
-        exclude: Collection[str] = (),
-    ) -> list[CuratedMeal]:
-        """Return up to k random approved meals, optionally restricted to one slot."""
-        if k is not None and k < 1:
-            raise ValueError(f"k must be >= 1, got {k}")
-        limit = self.default_k if k is None else k
-        exclusions = _ExcludeTerms.from_terms(exclude)
-
-        stmt = (
-            select(CuratedMeal)
-            .where(CuratedMeal.approval_status == ApprovalStatus.APPROVED)
-            .options(defer(CuratedMeal.embedding))
-        )
-        if meal_type is not None:
-            stmt = stmt.where(CuratedMeal.meal_type == meal_type)
-        stmt = stmt.order_by(func.random())
-
-        meals: list[CuratedMeal] = []
-        for meal in (await self._session.execute(stmt)).scalars():
-            if self._is_excluded(meal, exclusions):
-                continue
-            meals.append(meal)
-            if len(meals) == limit:
-                break
-        return meals
 
     async def list_approved(
         self, *, meal_type: MealType | None = None, limit: int, offset: int = 0
@@ -210,7 +53,6 @@ class MealService:
         stmt = (
             select(CuratedMeal)
             .where(*filters)
-            .options(defer(CuratedMeal.embedding))
             .order_by(CuratedMeal.created_at.desc(), CuratedMeal.id.desc())
             .limit(limit)
             .offset(offset)
@@ -220,13 +62,9 @@ class MealService:
 
     async def get_approved(self, meal_id: UUID) -> CuratedMeal | None:
         """One approved meal by id for the public detail, or None when it is not public."""
-        stmt = (
-            select(CuratedMeal)
-            .where(
-                CuratedMeal.id == meal_id,
-                CuratedMeal.approval_status == ApprovalStatus.APPROVED,
-            )
-            .options(defer(CuratedMeal.embedding))
+        stmt = select(CuratedMeal).where(
+            CuratedMeal.id == meal_id,
+            CuratedMeal.approval_status == ApprovalStatus.APPROVED,
         )
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
@@ -239,11 +77,6 @@ class MealService:
         actor: str,
     ) -> CuratedMeal:
         """Build a hand-written meal as a pending curated row."""
-        vector = (
-            await self._embedder.embed_documents(
-                [meal_embedding_text(fields.name, fields.description, fields.tags)]
-            )
-        )[0]
         row = CuratedMeal(
             name=fields.name,
             meal_type=fields.meal_type,
@@ -254,7 +87,6 @@ class MealService:
             unverified_ingredients=unverified,
             cautioned_ingredients=[item.model_dump() for item in cautioned],
             approval_status=ApprovalStatus.PENDING,
-            embedding=vector,
         )
         self._session.add(row)
         log.info(
@@ -316,12 +148,7 @@ class MealService:
         unverified: list[str],
         cautioned: list[CautionedIngredient],
     ) -> None:
-        """Apply a verified edit to a curated row, re-embedding only when text changed."""
-        reembed = (meal.name, meal.description, list(meal.tags)) != (
-            payload.name,
-            payload.description,
-            payload.tags,
-        )
+        """Apply a verified edit to a curated row."""
         meal.name = payload.name
         meal.description = payload.description
         meal.ingredients = [item.model_dump() for item in payload.ingredients]
@@ -329,25 +156,6 @@ class MealService:
         meal.tags = payload.tags
         meal.unverified_ingredients = unverified
         meal.cautioned_ingredients = [item.model_dump() for item in cautioned]
-        if reembed:
-            meal.embedding = (
-                await self._embedder.embed_documents(
-                    [meal_embedding_text(meal.name, meal.description, meal.tags)]
-                )
-            )[0]
-
-    @staticmethod
-    def _is_excluded(meal: CuratedMeal, terms: _ExcludeTerms) -> bool:
-        """True when any of the meal's ingredients matches an excluded term."""
-        if not terms.exact:
-            return False
-        return any(
-            terms.matches(
-                normalize_ingredient_name(ingredient.get("name", "")),
-                normalize_ingredient_name(ingredient.get("category") or ""),
-            )
-            for ingredient in meal.ingredients
-        )
 
 
 def public_card(row: CuratedMeal) -> PublicMealCard:

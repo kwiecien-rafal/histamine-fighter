@@ -38,10 +38,6 @@ class Settings(BaseSettings):
 
     llm_provider: str = "ollama"
 
-    # Fixed for the whole corpus: stored and query vectors must share one model.
-    embedding_backend: str = "fastembed"
-    embedding_model: str = "BAAI/bge-small-en-v1.5"
-
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "gpt-oss:20b"
 

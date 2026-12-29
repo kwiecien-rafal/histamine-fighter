@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 
 from app.enums import (
     AdaptationAction,
-    AlternativeGoal,
     CulinaryRole,
     DishIntegrity,
     HistamineMechanism,
@@ -30,15 +29,6 @@ MAX_TAGS = 8
 MAX_TAG_CHARS = 40
 MAX_REASON_CHARS = 240
 MAX_ADVISORY_CHARS = 200
-# An alternative's pitch; its name shares MAX_DISH_CHARS so a suggestion always
-# fits back into DishLookupRequest when the user picks it. The alternatives
-# prompt's inputs are free text, so these output-side caps — not the prompt — are
-# the load-bearing bound on suggestion length and count; the agent clips to them.
-MAX_PITCH_CHARS = 200
-MAX_ALTERNATIVES = 3
-# The short "format and character" descriptor the synthesis step writes, used
-# by the frontend to make the alternatives goal buttons specific.
-MAX_DISH_STYLE_CHARS = 60
 
 
 class DishLookupRequest(BaseModel):
@@ -293,11 +283,6 @@ class DishExplanationDraft(BaseModel):
     """
 
     dish: str = Field(description="The dish found in the user's message.")
-    dish_style: str = Field(
-        default="",
-        description="3-6 plain words for the dish's format and character, e.g. "
-        "'hearty tomato pasta dish'. Empty when no dish was recognisable.",
-    )
     explanation: str = Field(description="Short reason for the verdict.")
     adaptations: list[AdaptationDraft] = Field(
         default_factory=list,
@@ -400,13 +385,6 @@ class DishAssessmentResponse(BaseModel):
     """The assessed dish: code-derived verdict and integrity, grounded prose."""
 
     dish: str = Field(description="The dish found in the user's message.")
-    dish_style: str | None = Field(
-        default=None,
-        max_length=MAX_DISH_STYLE_CHARS,
-        description="Short model-written descriptor of the dish's format and "
-        "character ('hearty tomato pasta dish'); presentation only, never part "
-        "of the verdict.",
-    )
     verdict: SafetyLevel = Field(description="Overall histamine safety of the dish.")
     explanation: str = Field(description="Short reason for the verdict.")
     adaptations: list[Adaptation] = Field(
@@ -426,80 +404,6 @@ class DishAssessmentResponse(BaseModel):
     )
     model: str = Field(description="Which model produced the explanation.")
     usage: LLMUsage = Field(description="Token usage of the model call(s) behind this response.")
-
-
-_BoundedIngredientName = Annotated[
-    str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_INGREDIENT_CHARS),
-]
-
-
-class DishAlternativesRequest(BaseModel):
-    """Ask for different dishes once the looked-up one cannot keep its identity.
-
-    Repeated names in either list are deduped case-insensitively, first spelling
-    wins, so a client cannot fill the prompt with copies of one ingredient.
-    """
-
-    dish: str = Field(min_length=1, max_length=MAX_DISH_CHARS)
-    goal: AlternativeGoal
-    avoid_ingredients: list[_BoundedIngredientName] = Field(
-        min_length=1, max_length=MAX_CONFIRMED_INGREDIENTS
-    )
-    # The looked-up dish's own safe ingredients, used only to anchor suggestions
-    # toward what already worked. Optional, and never touches a verdict.
-    prefer_ingredients: list[_BoundedIngredientName] = Field(
-        default_factory=list, max_length=MAX_CONFIRMED_INGREDIENTS
-    )
-
-    @field_validator("avoid_ingredients", "prefer_ingredients", mode="after")
-    @classmethod
-    def _dedupe_names(cls, value: list[str]) -> list[str]:
-        seen: set[str] = set()
-        kept: list[str] = []
-        for name in value:
-            if name.casefold() not in seen:
-                seen.add(name.casefold())
-                kept.append(name)
-        return kept
-
-
-class AlternativeDraft(BaseModel):
-    """One suggestion as the model drafts it; normalized into :class:`DishAlternative`."""
-
-    name: str = Field(default="", description="A real, commonly recognized dish name.")
-    pitch: str = Field(default="", description="One line of culinary appeal. No safety claims.")
-
-
-class DishAlternativesDraft(BaseModel):
-    """Structured output of the alternatives call: the drafted suggestions and nothing else."""
-
-    alternatives: list[AlternativeDraft] = Field(default_factory=list)
-
-
-class DishAlternative(BaseModel):
-    """One suggested dish; its name fits :class:`DishLookupRequest` for re-lookup.
-
-    ``source`` is a neutral domain value, not branded copy:
-    ``verified`` is a member of the approved pool (code-verified and admin-approved,
-    so the claim is sound), ``generated`` is a fresh idea the user re-vets on click.
-    It defaults to ``generated`` so a caller that does not set it makes no safety
-    claim.
-    """
-
-    name: str = Field(min_length=1, max_length=MAX_DISH_CHARS)
-    pitch: str = Field(max_length=MAX_PITCH_CHARS)
-    source: Literal["verified", "generated"] = "generated"
-
-
-class DishAlternativesResponse(BaseModel):
-    """Alternative dish ideas; each is only vetted once the user looks it up."""
-
-    dish: str = Field(description="The dish the alternatives stand in for.")
-    goal: AlternativeGoal = Field(description="The goal the suggestions were made for.")
-    alternatives: list[DishAlternative] = Field(max_length=MAX_ALTERNATIVES)
-    model: str = Field(description="Which model suggested the alternatives.")
-    usage: LLMUsage = Field(description="Token usage of the model call behind this response.")
 
 
 class DishRewriteRequest(BaseModel):

@@ -9,7 +9,6 @@ from app.agents.recipe import RecipeAgent
 from app.config import settings
 from app.core.security import TokenError, decode_access_token
 from app.db.session import get_session
-from app.embeddings import get_embedder
 from app.enums import Role
 from app.llm.config import LLMRequestConfig
 from app.llm.langchain_factory import build_chat_model
@@ -39,9 +38,7 @@ def get_dish_lookup_service() -> DishLookupService:
 def get_meal_service(
     session: AsyncSession = Depends(get_session),
 ) -> MealService:
-    # get_embedder returns the process-wide singleton; the service takes it by
-    # constructor so a test can inject a deterministic stand-in instead.
-    return MealService(session, get_embedder())
+    return MealService(session)
 
 
 def get_user_service(
@@ -110,11 +107,10 @@ def _unauthorized() -> HTTPException:
 def build_dish_lookup_agent(
     config: LLMRequestConfig = Depends(LLMRequestConfig.from_headers),
     service: IngredientService = Depends(get_ingredient_service),
-    meal_service: MealService = Depends(get_meal_service),
 ) -> DishLookupAgent:
-    """Wire a request-scoped dish-lookup agent: chat model, index, and meal pool."""
+    """Wire a request-scoped dish-lookup agent: chat model and index."""
     chat = build_chat_model(config, allow_server_key=not settings.public_deployment)
-    return DishLookupAgent(chat=chat, service=service, meal_service=meal_service)
+    return DishLookupAgent(chat=chat, service=service)
 
 
 def build_recipe_agent(

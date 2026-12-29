@@ -6,7 +6,6 @@ steps and what each one is handed.
 
 from app.enums import (
     AdaptationAction,
-    AlternativeGoal,
     CulinaryRole,
     DishIntegrity,
     HistamineMechanism,
@@ -19,9 +18,6 @@ from app.schemas.meal import (
     Advisory,
     CautionedIngredient,
     ConfirmedIngredient,
-    DishAlternative,
-    DishAlternativesRequest,
-    DishAlternativesResponse,
     DishAssessmentResponse,
     DishRewriteRequest,
     IngredientAssessment,
@@ -101,21 +97,6 @@ class _StubAgent:
         )
         return self.adapted
 
-    async def alternatives(
-        self,
-        dish: str,
-        goal: AlternativeGoal,
-        avoid_ingredients: list[str],
-        prefer_ingredients: list[str] | None = None,
-    ) -> DishAlternativesResponse:
-        return DishAlternativesResponse(
-            dish=dish,
-            goal=goal,
-            alternatives=[DishAlternative(name="Courgette Pasta", pitch="Fresh and herby.")],
-            model="stub/model",
-            usage=LLMUsage(),
-        )
-
 
 PASTA = [ConfirmedIngredient(name="tomato")]
 
@@ -131,17 +112,6 @@ async def test_adapt_rewrites_from_the_assessment_it_returns() -> None:
     assert assessment is agent.assessment
     assert agent.adapted_from is assessment
     assert adapted is agent.adapted
-
-
-async def test_alternatives_answer_the_goal_asked_for() -> None:
-    response = await DishLookupService().alternatives(
-        DishAlternativesRequest(
-            dish="pasta", goal=AlternativeGoal.SAME_STYLE, avoid_ingredients=["tomato"]
-        ),
-        agent=_StubAgent(),  # type: ignore[arg-type]
-    )
-
-    assert response.goal is AlternativeGoal.SAME_STYLE
 
 
 class _StubRecipeAgent:

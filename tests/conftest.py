@@ -26,12 +26,9 @@ from app.core.ratelimit import limiter
 from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.session import get_session
-from app.dependencies import get_meal_service
 from app.enums import Role
 from app.main import create_app
 from app.models.user import User
-from app.services.meal_service import MealService
-from tests.fakes import FakeEmbedder
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "supersecret"
@@ -60,7 +57,7 @@ async def _create_database_and_schema() -> None:
     engine = create_async_engine(TEST_DATABASE_URL)
     try:
         async with engine.begin() as conn:
-            # create_all needs the extensions the migrations would otherwise install.
+            # The extensions the migrations install; create_all needs pg_trgm for its index.
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.run_sync(Base.metadata.create_all)
@@ -92,27 +89,15 @@ async def session(_database_schema: None) -> AsyncIterator[AsyncSession]:
         await engine.dispose()
 
 
-@pytest.fixture
-def fake_embedder() -> FakeEmbedder:
-    """A deterministic, offline embedder so retrieval tests skip the model."""
-    return FakeEmbedder()
-
-
 @pytest_asyncio.fixture
 async def test_app(session: AsyncSession) -> AsyncIterator[FastAPI]:
-    """The app wired to the test transaction and offline test doubles."""
+    """The app wired to the test transaction."""
     app = create_app()
 
     async def _use_test_session() -> AsyncIterator[AsyncSession]:
         yield session
 
-    def _use_fake_meal_service() -> MealService:
-        return MealService(session, FakeEmbedder())
-
     app.dependency_overrides[get_session] = _use_test_session
-    # The real embedder would download a model on first use; tests retrieve
-    # through the deterministic fake instead.
-    app.dependency_overrides[get_meal_service] = _use_fake_meal_service
     # The limiter is process-wide and counts by client IP, which is the same for
     # every test request; disabled here so unrelated tests cannot trip it. The
     # rate-limit tests re-enable it explicitly.

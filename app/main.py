@@ -1,4 +1,3 @@
-import asyncio
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -19,7 +18,6 @@ from app.core.client_ip import warn_if_unproxied
 from app.core.logging import configure_logging
 from app.core.ratelimit import limiter
 from app.db.engine import engine
-from app.embeddings import warm_up_embedder
 from app.llm.errors import LLMConfigError, LLMInvocationError, LLMRejectedError
 from app.web import router as web_router
 from app.web.deps import STATIC_DIR, templates
@@ -86,7 +84,7 @@ def _domain_error_handler(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Set up logging, check the database, and warm the embedder before serving."""
+    """Set up logging and check the database before serving."""
     configure_logging()
     try:
         async with engine.connect() as conn:
@@ -94,8 +92,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception:
         logger.exception("startup.database_unreachable")
         raise
-    embedder = await asyncio.to_thread(warm_up_embedder)
-    logger.info("startup.embedder_ready", model=embedder.model_name)
     _warn_on_risky_deployment()
     logger.info("startup.complete")
     yield

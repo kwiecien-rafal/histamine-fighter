@@ -96,18 +96,6 @@
       <p>{{ ui.attribution(model) }}</p>
     </article>
 
-    {% if outcome in ("impossible", "exhausted") %}
-      <section class="card stack">
-        <h2>Find something else</h2>
-        <p class="muted">
-          Pick what matters most about this dish and we'll look for others. Each
-          suggestion is an idea, not a verdict — it is checked from scratch on the way
-          through.
-        </p>
-        {{ ui.alternatives_panel(state_json, goals, goal, suggestions) }}
-      </section>
-    {% endif %}
-
     <section class="card stack">
       <h2>Recipe</h2>
       {% if recipe %}

@@ -14,7 +14,6 @@ import pytest
 from app.agents import prompting
 from app.agents.dish_lookup import (
     _ADAPT_TAGS,
-    _ALTERNATIVES_TAGS,
     _PROPOSE_TAGS,
     _SYNTHESIS_TAGS,
 )
@@ -101,7 +100,6 @@ def test_strip_region_tags_with_no_tags_is_a_passthrough() -> None:
     [
         ("dish_lookup/propose_user", _PROPOSE_TAGS),
         ("dish_lookup/synthesis_user", _SYNTHESIS_TAGS),
-        ("dish_lookup/alternatives_user", _ALTERNATIVES_TAGS),
         ("dish_lookup/adapt_user", _ADAPT_TAGS),
     ],
 )

@@ -23,7 +23,7 @@ What it measures, per candidate model
 A positive, comfortable margin would make embeddings usable on the lookup path.
 The recorded outcome was a negative margin for every model (see the ADR).
 
-Run:  uv run python experiments/ingredient_embedding_viability.py
+Run:  uv run --with fastembed python experiments/ingredient_embedding_viability.py
 (First run downloads each model; subsequent runs are cached.)
 """
 
@@ -35,7 +35,7 @@ from fastembed import TextEmbedding
 # Candidate models. The script skips any the installed fastembed cannot load,
 # so this list can be trimmed or extended without breaking the run.
 CANDIDATE_MODELS: list[str] = [
-    "BAAI/bge-small-en-v1.5",  # current default, 384-dim — the baseline to beat
+    "BAAI/bge-small-en-v1.5",  # 384-dim — the baseline to beat
     "BAAI/bge-base-en-v1.5",  # 768-dim, larger
     "sentence-transformers/all-MiniLM-L6-v2",  # 384-dim classic baseline
     "mixedbread-ai/mxbai-embed-large-v1",  # 1024-dim, strong on retrieval

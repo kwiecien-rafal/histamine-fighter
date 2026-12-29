@@ -22,7 +22,6 @@ services:
     volumes:
       - ./app:/app/app
       - ./seed_data:/app/seed_data
-      - fastembed_cache:/app/.cache/fastembed
     env_file:
       - path: .env
         required: false
@@ -30,7 +29,6 @@ services:
       - DEBUG=true
       - DATABASE_URL=postgresql+asyncpg://histamine:histamine@db:5432/histamine
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      - FASTEMBED_CACHE_PATH=/app/.cache/fastembed
       # .env points at localhost for host-run scripts; from inside the container
       # that is the container itself, so Langfuse is reached over the gateway.
       - LANGFUSE_HOST=${LANGFUSE_HOST_IN_DOCKER:-http://host.docker.internal:3000}
@@ -42,4 +40,3 @@ services:
 
 volumes:
   db_data:
-  fastembed_cache:

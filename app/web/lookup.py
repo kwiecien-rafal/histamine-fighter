@@ -13,11 +13,11 @@ The order of the steps lives in ``DishLookupService``; these routes turn a form 
 that call and its refusal into page copy.
 
 Nothing is kept server-side between steps. Everything a result page can still do —
-write a recipe, fetch alternatives — needs the assessment it came from, so the page
+edit the list, retry, write a recipe — needs the assessment it came from, so the page
 carries it back in one hidden field that is re-validated here. That gives nothing
-away: the recipe and alternatives payloads are client-asserted by contract already,
-and both the verdict and the rewritten list were computed in code from the curated
-index before they were ever rendered.
+away: the recipe payload is client-asserted by contract already, and both the verdict
+and the rewritten list were computed in code from the curated index before they were
+ever rendered.
 
 The LLM provider is resolved inside the handlers rather than through ``Depends``:
 a visitor whose provider has no key has to read an explanation on the page, not a
@@ -28,7 +28,7 @@ from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 from slowapi.errors import RateLimitExceeded
 
 from app.agents.dish_lookup import DishLookupAgent
@@ -37,9 +37,8 @@ from app.dependencies import (
     build_recipe_agent,
     get_dish_lookup_service,
     get_ingredient_service,
-    get_meal_service,
 )
-from app.enums import AlternativeGoal, RewriteOutcome, SafetyLevel
+from app.enums import RewriteOutcome
 from app.llm.config import LLMRequestConfig
 from app.llm.errors import LLMError, LLMInvocationError, LLMRejectedError
 from app.schemas.meal import (
@@ -47,8 +46,6 @@ from app.schemas.meal import (
     AdaptedDish,
     Advisory,
     ConfirmedIngredient,
-    DishAlternativesRequest,
-    DishAlternativesResponse,
     DishAssessmentResponse,
     DishLookupRequest,
     DishRewriteRequest,
@@ -60,7 +57,6 @@ from app.schemas.meal import (
 from app.schemas.usage import LLMUsage
 from app.services.dish_lookup_service import DishLookupService
 from app.services.ingredient_service import IngredientService
-from app.services.meal_service import MealService
 from app.web.deps import (
     confirmed_ingredients,
     dish_chips,
@@ -77,8 +73,7 @@ router = APIRouter(prefix="/lookup")
 MANUAL_MIN_INGREDIENTS = 2
 
 # Which half of the entry form to read. Anything else means the model works the
-# ingredients out, so a post carrying only a dish name — the alternatives list, an
-# old tab — is the name path by default.
+# ingredients out, so a post carrying only a dish name is the name path by default.
 MODE_OWN = "own"
 
 # Everything a step can fail with that the visitor should read as a sentence, which
@@ -88,9 +83,6 @@ _STEP_FAILURES = (RateLimitExceeded, LLMError)
 
 class LookupState(BaseModel):
     """Everything a result page holds, round-tripped through one hidden field.
-
-    ``alternatives`` keeps the suggestions already fetched for each goal, so going
-    back to a goal costs no second model call.
 
     ``adapted`` is required, not optional: every way into this flow assesses and
     rewrites in one step, so the dish the page is *about* is always the rewritten
@@ -107,7 +99,6 @@ class LookupState(BaseModel):
     confirmed: list[ConfirmedIngredient]
     adapted: AdaptedDish
     recipe: RecipeGeneration | None = None
-    alternatives: dict[AlternativeGoal, DishAlternativesResponse] = Field(default_factory=dict)
 
     @property
     def dish(self) -> str:
@@ -172,7 +163,6 @@ async def check(
     ingredient: list[str] = Form(default=[]),
     ingredient_categories: str = Form(default=""),
     ingredient_service: IngredientService = Depends(get_ingredient_service),
-    meals: MealService = Depends(get_meal_service),
     lookup: DishLookupService = Depends(get_dish_lookup_service),
 ) -> HTMLResponse:
     """Work out a version of the dish the index can support, whichever way in."""
@@ -211,7 +201,7 @@ async def check(
 
     proposed = LLMUsage()
     try:
-        agent = _lookup_agent(request, ingredient_service, meals)
+        agent = _lookup_agent(request, ingredient_service)
         if not own:
             proposal = await lookup.propose(named, agent=agent)
             if not proposal.recognized or not proposal.ingredients:
@@ -240,14 +230,13 @@ async def adapt_result(
     request: Request,
     state: str = Form(),
     ingredients: IngredientService = Depends(get_ingredient_service),
-    meals: MealService = Depends(get_meal_service),
     lookup: DishLookupService = Depends(get_dish_lookup_service),
 ) -> HTMLResponse:
     """Run the rewrite again for a dish whose first attempt came up short."""
     current = _read_state(state)
     payload = DishRewriteRequest(dish=current.result.dish, ingredients=current.confirmed)
     try:
-        agent = _lookup_agent(request, ingredients, meals)
+        agent = _lookup_agent(request, ingredients)
         assessment, adapted = await lookup.adapt(payload, agent=agent)
         # The rewrite was made from this new assessment, which may differ from the
         # one on the page; taking both keeps the two halves of the page in step.
@@ -306,61 +295,9 @@ async def write_recipe(
     return _safe_page(request, current, call=ModelCall("recipe", recipe.model, recipe.usage))
 
 
-@router.post("/alternatives", response_class=HTMLResponse, name="web.lookup_alternatives")
-async def suggest_alternatives(
-    request: Request,
-    state: str = Form(),
-    goal: AlternativeGoal = Form(),
-    ingredients: IngredientService = Depends(get_ingredient_service),
-    meals: MealService = Depends(get_meal_service),
-    lookup: DishLookupService = Depends(get_dish_lookup_service),
-) -> HTMLResponse:
-    """Suggest other dishes for one goal, once this one cannot be kept."""
-    current = _read_state(state)
-    if goal in current.alternatives:
-        return _safe_page(request, current, goal=goal)
-
-    try:
-        payload = _alternatives_request(current.result, goal)
-    except ValidationError:
-        return _safe_page(request, current, error="There is nothing here to suggest against.")
-
-    try:
-        agent = _lookup_agent(request, ingredients, meals)
-        suggestions = await lookup.alternatives(payload, agent=agent)
-    except _STEP_FAILURES as exc:
-        return _safe_page(request, current, goal=goal, error=_failure_message(exc))
-    current.alternatives[goal] = suggestions
-    return _safe_page(
-        request,
-        current,
-        goal=goal,
-        call=ModelCall("alternatives", suggestions.model, suggestions.usage),
-    )
-
-
-def _lookup_agent(
-    request: Request, ingredients: IngredientService, meals: MealService
-) -> DishLookupAgent:
+def _lookup_agent(request: Request, ingredients: IngredientService) -> DishLookupAgent:
     """Wire the dish-lookup agent to the provider this request asks for."""
-    return build_dish_lookup_agent(LLMRequestConfig.from_headers(request), ingredients, meals)
-
-
-def _alternatives_request(
-    result: DishAssessmentResponse, goal: AlternativeGoal
-) -> DishAlternativesRequest:
-    """The suggestion prompt's inputs, drawn from an assessment the same way every time."""
-    return DishAlternativesRequest(
-        dish=result.dish,
-        goal=goal,
-        # Exactly the avoid-level ingredients the adaptations cover; reading them
-        # off a separate filter would be a second, drifting notion of "avoid".
-        avoid_ingredients=[name for entry in result.adaptations for name in entry.ingredients],
-        # The dish's own safe parts, so suggestions lean on what already worked.
-        prefer_ingredients=[
-            item.name for item in result.ingredients if item.safety is SafetyLevel.SAFE
-        ],
-    )
+    return build_dish_lookup_agent(LLMRequestConfig.from_headers(request), ingredients)
 
 
 def _rewrite_call(*parts: LLMUsage, model: str) -> ModelCall:
@@ -422,7 +359,6 @@ def _safe_page(
     request: Request,
     state: LookupState,
     *,
-    goal: AlternativeGoal | None = None,
     error: str | None = None,
     call: ModelCall | None = None,
 ) -> HTMLResponse:
@@ -438,9 +374,6 @@ def _safe_page(
             "swaps": swap_rows(state.result, state.adapted),
             "model": state.model,
             "recipe": state.recipe,
-            "suggestions": state.alternatives.get(goal) if goal else None,
-            "goal": goal,
-            "goals": list(AlternativeGoal),
             "error": error,
             "call": call,
         },
