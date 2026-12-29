@@ -1,17 +1,12 @@
 """The sign-in pages, the emailed-link landing, and the account controls.
 
-The two magic-link steps drive the very handlers the JSON API exposes under
-``/api/v1/auth``, so the login policy — Turnstile, the disposable blocklist, the
-per-IP caps, the admin refusal, the cookie's lifetime — keeps exactly one
-implementation. These routes only turn a form into that call and its failure into
-page copy. Erasing an account goes through the API handler for the same reason:
-what a deletion purges, and the refusal to self-delete an admin, belong in one
-place. Signing out is left inline: it is the shared cookie helper and one service
-call, with no policy to share.
+The login policy — Turnstile, the disposable blocklist, the per-IP caps, the admin
+refusal, what a deletion purges — lives in ``AuthService``. These routes only turn a
+form into that call and its failure into page copy.
 
-OAuth needs no page of its own. ``/api/v1/auth/oauth/{provider}/start`` and its
-callback already answer with redirects, so the buttons here are plain links into
-them and the callback lands back on ``/login`` or ``/login/complete``.
+OAuth needs no page of its own: its routes (``app/web/oauth.py``) answer with
+redirects, so the buttons here are plain links into them and the callback lands back
+on ``/login`` or ``/login/complete``.
 """
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, status
@@ -53,8 +48,7 @@ OAUTH_ERRORS = {
     "signup_limit": "Too many new accounts from this network today. Try again tomorrow.",
 }
 
-# Everything the two magic-link flows raise. All domain errors: the same set the API
-# boundary maps to status codes, worded here as page copy instead.
+# Everything the two magic-link flows raise, worded below as page copy.
 _AUTH_FAILURES = (
     DisposableEmailRefused,
     InvalidSignInAttempt,

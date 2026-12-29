@@ -20,7 +20,7 @@ class LLMConfigError(LLMError):
 
 
 class ProviderNotAvailableError(LLMError):
-    """A recognised provider that is reserved for a later phase (e.g. ``modal``).
+    """A known provider this deployment has not configured (e.g. the shared tier).
 
     Translated to HTTP 501 at the API boundary.
     """

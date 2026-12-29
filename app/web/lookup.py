@@ -9,9 +9,8 @@ is never one the index would refuse. The editor comes after the answer, not in
 front of it, so the person still has the last word without waiting for a list they
 did not ask to review.
 
-Every step drives the JSON API's own handler, so the lookup caches, the shared-tier
-charge, and the per-IP burst limit keep exactly one implementation; these routes turn
-a form into that call and its refusal into page copy.
+The lookup caches and the shared-tier charge live in ``DishLookupService``; these
+routes turn a form into that call and its refusal into page copy.
 
 Nothing is kept server-side between steps. Everything a result page can still do —
 write a recipe, fetch alternatives, save the dish — needs the assessment it came
@@ -22,7 +21,7 @@ were computed in code from the curated index before they were ever rendered.
 
 The LLM provider is resolved inside the handlers rather than through ``Depends``:
 a visitor who picked the shared tier without a session has to read an explanation
-on the page, not the API's 401 JSON body.
+on the page, not a bare 401 JSON body.
 """
 
 from typing import NamedTuple
@@ -96,7 +95,7 @@ MODE_OWN = "own"
 
 # Everything a step can fail with that the visitor should read as a sentence. The
 # HTTPException is the shared tier's own refusal (no session); the rest are domain
-# errors the API boundary would otherwise turn into a JSON body.
+# errors the app's exception handlers would otherwise turn into a JSON body.
 _STEP_FAILURES = (HTTPException, RateLimitExceeded, QuotaExceededError, LLMError)
 
 
@@ -385,7 +384,7 @@ async def save_result(
     if not current.ingredients:
         return _safe_page(request, current, error="There is no dish here to save.")
     # Validated rather than constructed: the schema's own normalizers are what cap
-    # and dedupe a lookup save, and they read the raw shape the API receives.
+    # and dedupe a lookup save, and they read raw input.
     payload = SaveFromLookup.model_validate(
         {
             "source": SaveSource.LOOKUP,

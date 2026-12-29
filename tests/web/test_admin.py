@@ -1,10 +1,8 @@
 """Page tests for the admin panel: the gate, the two review queues, and the meal forms.
 
-The moderation rules themselves — who may approve, what the index gate refuses, what an
-approval stamps — are covered against the JSON API in test_admin_endpoints.py and
-test_admin_edit_gate.py, and these routes call those very handlers. What is asserted here
-is the browser's side: who gets the sign-in form, what the panel puts on screen, where a
-write redirects to, and what a refusal says.
+The index gate's policy edges are pinned as pure rules in test_admin_edit_gate.py. What is
+asserted here is the panel end to end: who gets the sign-in form, what is put on screen,
+what each write stores, where it redirects to, and what a refusal says.
 
 The compose triggers are deliberately absent. They stream over POST and are driven by
 admin.js, so the panel only has to offer the forms; the streams have their own tests in
@@ -20,10 +18,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.security import create_access_token
 from app.enums import ApprovalStatus, Compatibility, MealType, Role
 from app.models import CuratedMeal, DailySuggestion, HistamineIngredient
 from app.models.generation_settings import GenerationSettings
 from app.models.user import User
+from app.schemas.admin import AdminMealUpdate
+from app.schemas.meal import (
+    MAX_CONFIRMED_INGREDIENTS,
+    MAX_DESCRIPTION_CHARS,
+    MAX_DISH_CHARS,
+    MAX_INGREDIENT_CHARS,
+)
+from app.services.daily_service import DailyService
 from app.services.meal_service import MANUAL_MODEL
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
 from tests.web.factories import add_curated_meal, add_daily_suggestion
@@ -32,7 +39,7 @@ _TOMORROW = datetime.now(UTC) + timedelta(days=1)
 
 
 async def _seed_index(session: AsyncSession) -> None:
-    """The two index readings a submitted meal can be judged on: cleared, and flagged."""
+    """The index readings a submitted meal can be judged on: cleared, flagged, cautioned."""
     session.add_all(
         [
             HistamineIngredient(
@@ -46,6 +53,12 @@ async def _seed_index(session: AsyncSession) -> None:
                 sources=["test"],
                 compatibility=Compatibility.INCOMPATIBLE,
                 category="aged hard cheese",
+            ),
+            HistamineIngredient(
+                name="spinach",
+                sources=["test"],
+                compatibility=Compatibility.MODERATELY_COMPATIBLE,
+                category="vegetable",
             ),
         ]
     )
@@ -111,6 +124,38 @@ async def test_a_write_from_an_anonymous_visitor_goes_back_to_the_form(
     assert response.status_code == 303
     assert response.headers["location"] == "/admin"
     assert (await _reload_meal(session, meal)).approval_status is ApprovalStatus.PENDING
+
+
+@pytest.mark.parametrize("signed_in", [False, True])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/admin/ui/settings",
+        "/admin/ui/meals",
+        "/admin/ui/meals/{row_id}",
+        "/admin/ui/meals/{row_id}/approve",
+        "/admin/ui/meals/{row_id}/reject",
+        "/admin/ui/meals/{row_id}/delete",
+        "/admin/ui/daily/{row_id}",
+        "/admin/ui/daily/{row_id}/approve",
+        "/admin/ui/daily/{row_id}/reject",
+        "/admin/ui/daily/{row_id}/delete",
+    ],
+)
+async def test_every_write_refuses_a_visitor_without_admin(
+    client: AsyncClient, public_user: User, path: str, signed_in: bool
+) -> None:
+    """Neither an anonymous visitor nor a public account gets past the gate."""
+    if signed_in:
+        token = create_access_token(str(public_user.id), token_version=public_user.token_version)
+        client.cookies.set(settings.session_cookie_name, token)
+
+    response = await client.post(
+        path.format(row_id=uuid4()), data=_meal_form(provider="openai", model="")
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/admin"
 
 
 async def test_the_panel_shows_every_section(authenticated_client: AsyncClient) -> None:
@@ -233,6 +278,38 @@ async def test_a_decision_moves_the_meal_and_returns_to_its_tab(
     assert (await _reload_meal(session, meal)).approval_status is expected
 
 
+async def test_an_approval_stamps_who_signed_off_and_a_rejection_clears_it(
+    authenticated_client: AsyncClient, session: AsyncSession, admin_user: User
+) -> None:
+    meal = await add_curated_meal(session, approval_status=ApprovalStatus.PENDING)
+
+    await authenticated_client.post(f"/admin/ui/meals/{meal.id}/approve")
+    approved = await _reload_meal(session, meal)
+    assert approved.approved_by == admin_user.email
+    assert approved.approved_at is not None
+
+    await authenticated_client.post(f"/admin/ui/meals/{meal.id}/reject")
+    rejected = await _reload_meal(session, meal)
+    assert rejected.approved_by is None
+    assert rejected.approved_at is None
+
+
+async def test_the_pool_lists_the_oldest_meal_first(
+    authenticated_client: AsyncClient, session: AsyncSession
+) -> None:
+    for name, day in (("Newer dish", 2), ("Older dish", 1)):
+        await add_curated_meal(
+            session,
+            name=name,
+            approval_status=ApprovalStatus.PENDING,
+            created_at=datetime(2026, 1, day, tzinfo=UTC),
+        )
+
+    page = (await authenticated_client.get("/admin")).text
+
+    assert page.index("Older dish") < page.index("Newer dish")
+
+
 async def test_removing_a_meal_drops_the_row(
     authenticated_client: AsyncClient, session: AsyncSession
 ) -> None:
@@ -319,6 +396,41 @@ async def test_a_flagged_ingredient_can_be_confirmed_past(
     assert stored.unverified_ingredients == ["parmesan (avoid)"]
 
 
+def test_manual_model_sentinel_is_stable() -> None:
+    """The literal is stored on every hand-written row, so a rename would strand them."""
+    assert MANUAL_MODEL == "manual"
+
+
+async def test_an_unindexed_ingredient_is_recorded_not_refused(
+    authenticated_client: AsyncClient, session: AsyncSession
+) -> None:
+    await _seed_index(session)
+
+    response = await authenticated_client.post(
+        "/admin/ui/meals", data=_meal_form(ingredient=["courgette", "mystery spice"])
+    )
+
+    assert response.status_code == 303
+    stored = (await session.execute(select(CuratedMeal))).scalar_one()
+    assert stored.unverified_ingredients == ["mystery spice"]
+
+
+async def test_a_depends_ingredient_and_a_risky_recipe_mention_are_allowed(
+    authenticated_client: AsyncClient, session: AsyncSession
+) -> None:
+    await _seed_index(session)
+
+    response = await authenticated_client.post(
+        "/admin/ui/meals",
+        data=_meal_form(ingredient=["spinach"], recipe="A little parmesan is fine in moderation."),
+    )
+
+    assert response.status_code == 303
+    stored = (await session.execute(select(CuratedMeal))).scalar_one()
+    assert stored.unverified_ingredients == []
+    assert [item["name"] for item in stored.cautioned_ingredients] == ["spinach"]
+
+
 # --- editing a curated meal -------------------------------------------------------
 
 
@@ -357,6 +469,59 @@ async def test_an_edit_rewrites_the_meal(
 
     assert response.status_code == 303
     assert (await _reload_meal(session, meal)).name == "Renamed salad"
+
+
+async def test_an_edit_rechecks_the_ingredients_against_the_index(
+    authenticated_client: AsyncClient, session: AsyncSession
+) -> None:
+    await _seed_index(session)
+    meal = await add_curated_meal(session, approval_status=ApprovalStatus.PENDING)
+    path = f"/admin/ui/meals/{meal.id}"
+
+    await authenticated_client.post(
+        path, data=_meal_form(ingredient=["courgette", "mystery spice"])
+    )
+    assert (await _reload_meal(session, meal)).unverified_ingredients == ["mystery spice"]
+
+    flagged = _meal_form(ingredient=["courgette", "parmesan"])
+    refused = await authenticated_client.post(path, data=flagged)
+    assert "parmesan (avoid)" in refused.text
+    names = [item["name"] for item in (await _reload_meal(session, meal)).ingredients]
+    assert names == ["courgette", "mystery spice"]
+
+    confirmed = await authenticated_client.post(path, data=flagged | {"confirm_flagged": "true"})
+    assert confirmed.status_code == 303
+    assert (await _reload_meal(session, meal)).unverified_ingredients == ["parmesan (avoid)"]
+
+
+async def test_an_approved_meal_cannot_be_rewritten(
+    authenticated_client: AsyncClient, session: AsyncSession
+) -> None:
+    meal = await add_curated_meal(session, approval_status=ApprovalStatus.APPROVED)
+
+    response = await authenticated_client.post(
+        f"/admin/ui/meals/{meal.id}", data=_meal_form(name="Renamed salad")
+    )
+
+    assert response.headers["location"] == "/admin"
+    assert (await _reload_meal(session, meal)).name == "Courgette ribbon salad"
+
+
+def test_an_edit_is_capped_like_the_composer() -> None:
+    """Over-long values are cut to the composer's own bounds rather than rejected."""
+    long_name = "x" * (MAX_INGREDIENT_CHARS + 50)
+    update = AdminMealUpdate.model_validate(
+        {
+            "name": "n" * (MAX_DISH_CHARS + 50),
+            "description": "d" * (MAX_DESCRIPTION_CHARS + 50),
+            "ingredients": [{"name": long_name}, *({"name": f"item {n}"} for n in range(30))],
+        }
+    )
+
+    assert len(update.name) == MAX_DISH_CHARS
+    assert len(update.description) == MAX_DESCRIPTION_CHARS
+    assert len(update.ingredients) == MAX_CONFIRMED_INGREDIENTS
+    assert len(update.ingredients[0].name) == MAX_INGREDIENT_CHARS
 
 
 # --- the daily queue --------------------------------------------------------------
@@ -441,6 +606,79 @@ async def test_an_edit_rewrites_a_slot(
     assert reloaded.content["name"] == "Renamed slot"
 
 
+async def test_a_slot_edit_rechecks_the_ingredients_against_the_index(
+    authenticated_client: AsyncClient, session: AsyncSession
+) -> None:
+    await _seed_index(session)
+    slot = await add_daily_suggestion(
+        session, reveal_at=_TOMORROW, approval_status=ApprovalStatus.PENDING
+    )
+    path = f"/admin/ui/daily/{slot.id}"
+
+    await authenticated_client.post(
+        path, data=_meal_form(ingredient=["courgette", "mystery spice"])
+    )
+    assert slot.content["unverified_ingredients"] == ["mystery spice"]
+
+    flagged = _meal_form(ingredient=["courgette", "parmesan"])
+    refused = await authenticated_client.post(path, data=flagged)
+    assert "parmesan (avoid)" in refused.text
+    assert [item["name"] for item in slot.content["ingredients"]] == ["courgette", "mystery spice"]
+
+    confirmed = await authenticated_client.post(path, data=flagged | {"confirm_flagged": "true"})
+    assert confirmed.status_code == 303
+    assert slot.content["unverified_ingredients"] == ["parmesan (avoid)"]
+
+
+async def test_an_approved_slot_cannot_be_rewritten(
+    authenticated_client: AsyncClient, session: AsyncSession
+) -> None:
+    slot = await add_daily_suggestion(session, reveal_at=_TOMORROW)
+
+    response = await authenticated_client.post(
+        f"/admin/ui/daily/{slot.id}", data=_meal_form(name="Renamed slot")
+    )
+
+    assert response.headers["location"] == "/admin"
+    assert slot.content["name"] == "Courgette ribbon salad"
+
+
+async def test_the_queue_shows_what_a_slot_approval_rests_on(
+    authenticated_client: AsyncClient, session: AsyncSession
+) -> None:
+    slot = await add_daily_suggestion(
+        session, reveal_at=_TOMORROW, approval_status=ApprovalStatus.PENDING
+    )
+    slot.content = slot.content | {"unverified_ingredients": ["mystery spice"]}
+    await session.flush()
+
+    page = (await authenticated_client.get("/admin")).text
+
+    assert "courgette" in page
+    assert "mystery spice" in page
+    assert "All ingredients cleared the index." in page
+
+
+async def test_the_queue_counts_each_day(session: AsyncSession) -> None:
+    today = datetime.now(UTC).date()
+    pending = ApprovalStatus.PENDING
+    for on, meal_type, state in (
+        (_TOMORROW.date(), MealType.DINNER, pending),
+        (today, MealType.LUNCH, pending),
+        (today, MealType.BREAKFAST, ApprovalStatus.APPROVED),
+    ):
+        await add_daily_suggestion(
+            session, reveal_at=_TOMORROW, on=on, meal_type=meal_type, approval_status=state
+        )
+
+    first, second = await DailyService(session).list_queue(today=today)
+
+    assert [first.date, second.date] == [today, _TOMORROW.date()]
+    assert [slot.meal_type for slot in first.slots] == [MealType.BREAKFAST, MealType.LUNCH]
+    assert (first.approved_count, first.pending_count) == (1, 1)
+    assert set(first.missing_meal_types) == {MealType.DINNER, MealType.SNACK}
+
+
 # --- the composer's model ---------------------------------------------------------
 
 
@@ -479,6 +717,17 @@ async def test_a_setting_the_resolver_refuses_is_not_stored(
 
     assert response.status_code == 200
     assert "A model is required for OpenRouter" in response.text
+    assert (await session.execute(select(GenerationSettings))).first() is None
+
+
+async def test_a_provider_without_a_key_is_not_stored(
+    authenticated_client: AsyncClient, session: AsyncSession, configured_openai: None
+) -> None:
+    response = await authenticated_client.post(
+        "/admin/ui/settings", data={"provider": "anthropic", "model": "claude-sonnet-4-6"}
+    )
+
+    assert "API key required" in response.text
     assert (await session.execute(select(GenerationSettings))).first() is None
 
 

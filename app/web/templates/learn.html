@@ -5,22 +5,165 @@
 {% block content %}
   <header>
     <h1>Learn about histamine</h1>
-    <p class="muted">
-      What histamine is, why it causes trouble, and which foods tend to be a problem. Everything
-      here comes from a curated, cited library rather than a model improvising about your health.
-    </p>
+    <p class="muted">What histamine is, why it causes trouble, and which foods tend to be a problem.</p>
   </header>
 
-  {% if articles %}
-    {% for topic, entries in articles | groupby("topic") %}
-      <section>
-        <h2>{{ topic }}</h2>
-        <ul>
-          {% for article in entries %}<li>{{ article.title }}</li>{% endfor %}
-        </ul>
-      </section>
-    {% endfor %}
-  {% else %}
-    <p class="notice">The knowledge library is empty on this deployment. Run the seed script to fill it.</p>
-  {% endif %}
+  <nav aria-label="Articles">
+    <ul>
+      <li><a href="#what-is-histamine-intolerance">What Is Histamine Intolerance?</a></li>
+      <li><a href="#dao-and-histamine-breakdown">DAO and How the Body Breaks Down Histamine</a></li>
+      <li><a href="#high-and-low-histamine-foods">Higher- and Lower-Histamine Foods</a></li>
+      <li><a href="#low-histamine-diet-approach">How a Low-Histamine Diet Is Usually Approached</a></li>
+    </ul>
+  </nav>
+
+  <article id="what-is-histamine-intolerance">
+    <h2>What Is Histamine Intolerance?</h2>
+    <h3>Overview</h3>
+    <p>
+      Histamine intolerance is not a true allergy. It describes a mismatch between the amount of
+      histamine entering or being released in the body and the body's ability to break it down.
+      When intake outpaces breakdown, histamine builds up and can trigger symptoms. People who
+      tolerate histamine well do not react the same way to the same foods.
+    </p>
+    <p>
+      Histamine is a normal signalling molecule involved in immune responses, stomach acid
+      production, and nerve signalling. It is also present in many foods, and is produced by
+      bacteria as food ages or ferments. The problem in histamine intolerance is reduced
+      breakdown capacity, not histamine itself.
+    </p>
+    <h3>Common symptoms</h3>
+    <p>
+      Symptoms vary widely between individuals and can affect several systems at once.
+      Frequently reported ones include headaches or migraine, flushing of the skin, hives or
+      itching, nasal congestion and sneezing, digestive complaints such as bloating, cramping,
+      or diarrhoea, and a racing heart. Because these overlap with many other conditions,
+      histamine intolerance is a diagnosis of exclusion: other causes should be ruled out first.
+    </p>
+    <h3>Why breakdown capacity matters</h3>
+    <p>
+      The body clears dietary histamine mainly with the enzyme diamine oxidase (DAO) in the gut
+      wall. When DAO activity is low — through gut conditions, certain medications, or other
+      factors — even a normal histamine load can produce symptoms. This is why the same meal
+      affects people differently, and why freshness and portion size matter so much.
+    </p>
+    <h3>Important note</h3>
+    <p>
+      This article is educational and is not medical advice. Histamine intolerance should be
+      assessed by a qualified clinician, ideally alongside a registered dietitian, before
+      starting any restrictive diet.
+    </p>
+    <p class="small muted">Sources: SIGHI; British Dietetic Association; Histamine Intolerance Awareness (UK)</p>
+  </article>
+
+  <article id="dao-and-histamine-breakdown">
+    <h2>DAO and How the Body Breaks Down Histamine</h2>
+    <h3>Two enzymes</h3>
+    <p>
+      The body breaks histamine down with two main enzymes. Diamine oxidase (DAO) works outside
+      cells, mostly in the lining of the small intestine, and is the main route for clearing
+      histamine that comes from food. Histamine N-methyltransferase (HNMT) works inside cells
+      and handles histamine produced within the body. In histamine intolerance, the food-facing
+      DAO route is the one usually implicated.
+    </p>
+    <h3>What lowers DAO activity</h3>
+    <p>
+      DAO capacity is not fixed. It can be reduced by damage or inflammation in the gut, by some
+      medications, and by other biogenic amines competing for the same enzyme. Alcohol is
+      notable because it both adds to the histamine load and can interfere with breakdown, which
+      is why drinks like wine and beer are often poorly tolerated.
+    </p>
+    <p>
+      When DAO activity is low, histamine that would normally be cleared in the gut instead
+      reaches the bloodstream, where it can act on receptors throughout the body and produce
+      symptoms.
+    </p>
+    <h3>Other biogenic amines</h3>
+    <p>
+      Histamine is one of several biogenic amines formed in food. Others, such as tyramine,
+      putrescine, and cadaverine, are produced by the same kinds of bacterial activity during
+      ageing and fermentation. They matter because they compete with histamine for DAO, so a
+      food high in other amines can worsen tolerance even if its own histamine content is
+      modest.
+    </p>
+    <h3>Important note</h3>
+    <p>
+      This article is educational and is not medical advice. Tests of DAO activity exist but
+      their interpretation is debated; discuss them with a clinician rather than
+      self-diagnosing.
+    </p>
+    <p class="small muted">Sources: SIGHI; Comas-Basté et al. 2018 (Foods, CC BY); EFSA 2011</p>
+  </article>
+
+  <article id="high-and-low-histamine-foods">
+    <h2>Higher- and Lower-Histamine Foods</h2>
+    <h3>Why freshness drives histamine</h3>
+    <p>
+      Histamine is not usually present in large amounts in fresh food; it accumulates as food
+      ages, ferments, or is stored, because bacteria convert the amino acid histidine into
+      histamine over time. This is why the single most useful rule is "fresh is safer": the same
+      fish can be low in histamine when very fresh and high after a day in the fridge.
+    </p>
+    <h3>Foods often higher in histamine</h3>
+    <p>
+      The foods most often poorly tolerated are aged or fermented. These include aged cheeses,
+      cured and fermented meats such as salami and prosciutto, fermented vegetables like
+      sauerkraut, soy products such as soy sauce and miso, vinegar and pickled foods, and most
+      alcohol, especially wine and beer. Fish that has not been kept very cold is a classic
+      trigger, since histamine forms quickly in fish flesh.
+    </p>
+    <p>
+      Some foods are described as histamine liberators or as being high in other biogenic amines
+      rather than histamine itself; tolerance to these is especially individual and best
+      confirmed by careful reintroduction.
+    </p>
+    <h3>Foods often better tolerated</h3>
+    <p>
+      Freshly cooked meat and poultry, very fresh or frozen-at-sea fish, most fresh vegetables,
+      many fresh fruits, rice and most plain grains, and fresh dairy such as ricotta or
+      mozzarella eaten fresh are generally tolerated better. Cooking from fresh ingredients and
+      freezing leftovers promptly keeps the histamine load down.
+    </p>
+    <h3>Important note</h3>
+    <p>
+      Food lists differ between sources and individual tolerance varies a great deal. Treat any
+      list as a starting point for guided testing, not a fixed rule, and work with a dietitian
+      where possible. This article is educational, not medical advice.
+    </p>
+    <p class="small muted">Sources: SIGHI Food Compatibility List; Sánchez-Pérez et al. 2021 (Nutrients, CC BY)</p>
+  </article>
+
+  <article id="low-histamine-diet-approach">
+    <h2>How a Low-Histamine Diet Is Usually Approached</h2>
+    <h3>A test, not a forever diet</h3>
+    <p>
+      A low-histamine diet is usually used as a short diagnostic tool, not a permanent way of
+      eating. The common approach has three phases: a few weeks of reducing high-histamine
+      foods, then a structured reintroduction of foods one at a time to find personal triggers,
+      and finally a long-term diet that is as varied as each person's tolerance allows. Staying
+      broadly restricted for months without guidance risks unnecessary nutritional gaps.
+    </p>
+    <h3>Practical habits that help</h3>
+    <p>
+      Beyond which foods to choose, handling matters. Buying and cooking fresh, eating leftovers
+      quickly or freezing them straight away, and avoiding food that has sat warm all reduce the
+      histamine that forms during storage. Keeping a simple food and symptom diary makes the
+      reintroduction phase far more reliable, because symptom timing is what links a food to a
+      reaction.
+    </p>
+    <h3>Working with a professional</h3>
+    <p>
+      Because symptoms overlap with many conditions and tolerance is so individual, the
+      reintroduction phase is best done with a registered dietitian. They can keep the diet
+      nutritionally adequate, help interpret the diary, and avoid the trap of ruling out more
+      and more foods on weak evidence.
+    </p>
+    <h3>Important note</h3>
+    <p>
+      This article is educational and is not medical advice. Do not start a restrictive diet for
+      a child, during pregnancy, or alongside other medical conditions without professional
+      supervision.
+    </p>
+    <p class="small muted">Sources: British Dietetic Association; Histamine Intolerance Awareness (UK)</p>
+  </article>
 {% endblock %}

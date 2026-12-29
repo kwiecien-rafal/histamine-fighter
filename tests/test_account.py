@@ -1,4 +1,4 @@
-"""Public session surface: /me, quota, logout(s), deletion, and session minting."""
+"""Account deletion, session minting, and the password login's refusal of public accounts."""
 
 from datetime import UTC, date, datetime, timedelta
 
@@ -9,55 +9,20 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.security import create_access_token
 from app.core.session_cookie import mint_session
 from app.enums import SafetyLevel, SaveSource
 from app.models.magic_link_token import MagicLinkToken
 from app.models.saved_meal import SavedMeal
 from app.models.usage_counter import UsageCounter
 from app.models.user import User
-from app.services.quota_service import QuotaStatus
-from tests.conftest import ADMIN_PASSWORD
-from tests.fakes import FakeQuotaService
+from app.services.auth_service import AuthService, SelfServeDeletionRefused
+from app.services.email_service import EmailService
+from app.services.magic_link_service import MagicLinkService
+from app.services.user_service import UserService
+from tests.fakes import FakeQuotaService, refusing_http_client
 
 
-async def test_me_returns_the_signed_in_user(user_client: AsyncClient) -> None:
-    resp = await user_client.get("/api/v1/auth/me")
-
-    assert resp.status_code == 200
-    assert resp.json() == {"email": "gerald@example.com", "role": "user"}
-    assert resp.headers["Cache-Control"] == "no-store"
-
-
-async def test_me_is_401_without_a_session(client: AsyncClient) -> None:
-    resp = await client.get("/api/v1/auth/me")
-
-    assert resp.status_code == 401
-
-
-async def test_me_quota_reports_the_daily_allowance(
-    user_client: AsyncClient, fake_quota: FakeQuotaService
-) -> None:
-    fake_quota.status = QuotaStatus(
-        used=7, limit=20, resets_at=datetime.now(UTC) + timedelta(hours=3)
-    )
-
-    resp = await user_client.get("/api/v1/auth/me/quota")
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert (body["used"], body["limit"]) == (7, 20)
-    assert body["resets_at"]
-
-
-async def test_logout_clears_the_cookie_and_is_idempotent(client: AsyncClient) -> None:
-    resp = await client.post("/api/v1/auth/logout")
-
-    assert resp.status_code == 204
-    assert f'{settings.session_cookie_name}=""' in resp.headers["set-cookie"]
-
-
-async def test_delete_me_erases_the_account_and_its_data(
+async def test_deletion_erases_the_account_and_its_data(
     user_client: AsyncClient, session: AsyncSession, public_user: User
 ) -> None:
     session.add(UsageCounter(scope="user", key=str(public_user.id), date=date.today(), count=3))
@@ -82,9 +47,9 @@ async def test_delete_me_erases_the_account_and_its_data(
     )
     await session.flush()
 
-    resp = await user_client.delete("/api/v1/auth/me")
+    resp = await user_client.post("/account/delete")
 
-    assert resp.status_code == 204
+    assert resp.status_code == 303
     assert f'{settings.session_cookie_name}=""' in resp.headers["set-cookie"]
     # In production get_session commits (and so flushes) at request end; the test
     # session skips the commit for rollback isolation, so flush explicitly.
@@ -99,13 +64,7 @@ async def test_delete_me_erases_the_account_and_its_data(
     assert saves == []
 
     # The cookie is gone from the jar, so the session is over.
-    assert (await user_client.get("/api/v1/auth/me")).status_code == 401
-
-
-async def test_delete_me_requires_a_session(client: AsyncClient) -> None:
-    resp = await client.delete("/api/v1/auth/me")
-
-    assert resp.status_code == 401
+    assert (await user_client.get("/account")).status_code == 303
 
 
 # --- session minting and revocation --------------------------------------------------
@@ -135,46 +94,18 @@ def test_mint_session_refuses_admin_accounts(admin_user: User) -> None:
         mint_session(Response(), admin_user)
 
 
-async def test_logout_all_revokes_every_outstanding_session(
-    user_client: AsyncClient, session: AsyncSession, public_user: User
+async def test_self_serve_deletion_refuses_admin_accounts(
+    session: AsyncSession, admin_user: User
 ) -> None:
-    # A second device's cookie, minted before the revocation.
-    other_device_token = create_access_token(
-        str(public_user.id), token_version=public_user.token_version
+    http_client = refusing_http_client()
+    auth = AuthService(
+        session,
+        MagicLinkService(session),
+        UserService(session),
+        FakeQuotaService(),  # type: ignore[arg-type]
+        EmailService(http_client),
+        http_client,
     )
 
-    resp = await user_client.post("/api/v1/auth/logout/all")
-
-    assert resp.status_code == 204
-    assert f'{settings.session_cookie_name}=""' in resp.headers["set-cookie"]
-    # get_session commits at request end in production; the test session skips
-    # the commit for rollback isolation, so flush the bump explicitly.
-    await session.flush()
-    user_client.cookies.set(settings.session_cookie_name, other_device_token)
-    assert (await user_client.get("/api/v1/auth/me")).status_code == 401
-
-
-async def test_delete_me_refuses_admin_accounts(
-    authenticated_client: AsyncClient, session: AsyncSession, admin_user: User
-) -> None:
-    admin_id = admin_user.id
-
-    resp = await authenticated_client.delete("/api/v1/auth/me")
-
-    assert resp.status_code == 403
-    session.expire_all()
-    assert await session.get(User, admin_id) is not None
-
-
-async def test_admin_password_login_refuses_passwordless_accounts(
-    client: AsyncClient, public_user: User
-) -> None:
-    # A public (OAuth/magic-link) account has no password; the admin gate answers
-    # the same 401 as an unknown email, confirming nothing.
-    resp = await client.post(
-        "/admin/auth/login",
-        json={"email": public_user.email, "password": ADMIN_PASSWORD},
-    )
-
-    assert resp.status_code == 401
-    assert resp.json()["detail"] == "Incorrect email or password."
+    with pytest.raises(SelfServeDeletionRefused):
+        await auth.erase_account(admin_user)

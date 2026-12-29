@@ -51,7 +51,7 @@ def _script_provider_responses(
 
 async def _start(client: AsyncClient, provider: str) -> str:
     """Drive /start and return the state the provider would echo back."""
-    resp = await client.get(f"/api/v1/auth/oauth/{provider}/start")
+    resp = await client.get(f"/login/oauth/{provider}/start")
     assert resp.status_code == 302
     query = parse_qs(urlparse(resp.headers["location"]).query)
     return query["state"][0]
@@ -63,7 +63,7 @@ async def _start(client: AsyncClient, provider: str) -> str:
 async def test_start_redirects_to_google_with_pkce_and_state_cookie(
     client: AsyncClient,
 ) -> None:
-    resp = await client.get("/api/v1/auth/oauth/google/start")
+    resp = await client.get("/login/oauth/google/start")
 
     assert resp.status_code == 302
     location = urlparse(resp.headers["location"])
@@ -80,10 +80,10 @@ async def test_start_redirects_to_google_with_pkce_and_state_cookie(
 async def test_start_404s_unknown_and_501s_unconfigured_providers(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert (await client.get("/api/v1/auth/oauth/facebook/start")).status_code == 404
+    assert (await client.get("/login/oauth/facebook/start")).status_code == 404
 
     monkeypatch.setattr(settings, "github_client_id", None)
-    resp = await client.get("/api/v1/auth/oauth/github/start")
+    resp = await client.get("/login/oauth/github/start")
     assert resp.status_code == 501
     assert "not configured" in resp.json()["detail"]
 
@@ -101,7 +101,7 @@ async def test_google_callback_signs_in_a_new_user(
     state = await _start(client, "google")
 
     resp = await client.get(
-        "/api/v1/auth/oauth/google/callback", params={"code": "auth-code", "state": state}
+        "/login/oauth/google/callback", params={"code": "auth-code", "state": state}
     )
 
     assert resp.status_code == 303
@@ -126,7 +126,7 @@ async def test_github_callback_uses_the_primary_verified_email(
     state = await _start(client, "github")
 
     resp = await client.get(
-        "/api/v1/auth/oauth/github/callback", params={"code": "auth-code", "state": state}
+        "/login/oauth/github/callback", params={"code": "auth-code", "state": state}
     )
 
     assert resp.status_code == 303
@@ -140,7 +140,7 @@ async def test_callback_rejects_a_state_mismatch(client: AsyncClient, test_app: 
     await _start(client, "google")
 
     resp = await client.get(
-        "/api/v1/auth/oauth/google/callback",
+        "/login/oauth/google/callback",
         params={"code": "auth-code", "state": "forged"},
     )
 
@@ -152,9 +152,7 @@ async def test_callback_rejects_a_state_mismatch(client: AsyncClient, test_app: 
 
 
 async def test_callback_without_the_state_cookie_fails(client: AsyncClient) -> None:
-    resp = await client.get(
-        "/api/v1/auth/oauth/google/callback", params={"code": "x", "state": "y"}
-    )
+    resp = await client.get("/login/oauth/google/callback", params={"code": "x", "state": "y"})
 
     assert resp.status_code == 303
     assert resp.headers["location"].endswith("/login?error=oauth")
@@ -167,7 +165,7 @@ async def test_callback_rejects_an_unverified_email(
     state = await _start(client, "google")
 
     resp = await client.get(
-        "/api/v1/auth/oauth/google/callback", params={"code": "auth-code", "state": state}
+        "/login/oauth/google/callback", params={"code": "auth-code", "state": state}
     )
 
     assert resp.headers["location"].endswith("/login?error=oauth")
@@ -185,7 +183,7 @@ async def test_callback_signs_in_an_existing_user_without_a_signup_charge(
     state = await _start(client, "google")
 
     resp = await client.get(
-        "/api/v1/auth/oauth/google/callback", params={"code": "auth-code", "state": state}
+        "/login/oauth/google/callback", params={"code": "auth-code", "state": state}
     )
 
     assert resp.headers["location"].endswith("/login/complete")
@@ -200,7 +198,7 @@ async def test_callback_redirects_to_signup_limit_when_the_ip_cap_is_hit(
     state = await _start(client, "google")
 
     resp = await client.get(
-        "/api/v1/auth/oauth/google/callback", params={"code": "auth-code", "state": state}
+        "/login/oauth/google/callback", params={"code": "auth-code", "state": state}
     )
 
     assert resp.headers["location"].endswith("/login?error=signup_limit")
@@ -210,12 +208,12 @@ async def test_callback_refuses_admin_accounts(
     client: AsyncClient, test_app: FastAPI, session: AsyncSession, admin_user: User
 ) -> None:
     # An admin's Google account must never open the panel: password login at
-    # /admin/auth is the only admin path, and the refusal is the generic flag.
+    # /admin/login is the only admin path, and the refusal is the generic flag.
     _script_provider_responses(test_app, email=admin_user.email)
     state = await _start(client, "google")
 
     resp = await client.get(
-        "/api/v1/auth/oauth/google/callback", params={"code": "auth-code", "state": state}
+        "/login/oauth/google/callback", params={"code": "auth-code", "state": state}
     )
 
     assert resp.status_code == 303
@@ -225,8 +223,8 @@ async def test_callback_refuses_admin_accounts(
 
 async def test_each_provider_gets_its_own_state_cookie(client: AsyncClient) -> None:
     # A Google attempt in one tab must not clobber a GitHub attempt in another.
-    google = await client.get("/api/v1/auth/oauth/google/start")
-    github = await client.get("/api/v1/auth/oauth/github/start")
+    google = await client.get("/login/oauth/google/start")
+    github = await client.get("/login/oauth/github/start")
 
     assert "hf_oauth_google=" in google.headers["set-cookie"]
     assert "hf_oauth_github=" in github.headers["set-cookie"]

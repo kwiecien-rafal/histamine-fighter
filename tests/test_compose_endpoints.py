@@ -1,4 +1,4 @@
-"""Endpoint tests for the admin compose router: save, settings, and the queue.
+"""Endpoint tests for the admin compose router: the streams, their saves, and the gate.
 
 The streaming routes are driven with a scripted fake streamer so no model runs. For the
 save paths the fake runs the route's persist callback on the rolled-back test session
@@ -148,9 +148,9 @@ async def _compose_client(session: AsyncSession, streamer: object) -> AsyncItera
     try:
         async with AsyncClient(transport=transport, base_url="http://test") as http_client:
             login = await http_client.post(
-                "/admin/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+                "/admin/login", data={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
             )
-            assert login.status_code == 200
+            assert login.status_code == 303
             yield http_client
     finally:
         limiter.enabled = True
@@ -481,89 +481,6 @@ async def test_board_with_a_date_past_the_window_is_422(
     assert resp.status_code == 422
 
 
-# --- GET/PUT /admin/compose/settings ----------------------------------------------
-
-
-@pytest.fixture
-def _known_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A deterministic provider environment: only OpenAI keyed, self-hosted."""
-    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
-    monkeypatch.setattr(settings, "anthropic_api_key", None)
-    monkeypatch.setattr(settings, "gemini_api_key", None)
-    monkeypatch.setattr(settings, "openrouter_api_key", None)
-    monkeypatch.setattr(settings, "public_deployment", False)
-    monkeypatch.setattr(settings, "llm_provider", "ollama")
-
-
-async def test_get_settings_reports_current_and_available(
-    authenticated_client: AsyncClient, _known_keys: None
-) -> None:
-    resp = await authenticated_client.get("/admin/compose/settings")
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["provider"] == "ollama"  # the default, nothing saved yet
-    assert body["model"] is None
-    assert set(body["available_providers"]) == {"openai", "ollama"}
-
-
-async def test_put_settings_saves_a_keyed_provider(
-    authenticated_client: AsyncClient, _known_keys: None
-) -> None:
-    resp = await authenticated_client.put(
-        "/admin/compose/settings", json={"provider": "openai", "model": "gpt-5.4-mini"}
-    )
-
-    assert resp.status_code == 200
-    assert resp.json()["provider"] == "openai"
-    assert resp.json()["model"] == "gpt-5.4-mini"
-
-    after = await authenticated_client.get("/admin/compose/settings")
-    assert after.json()["provider"] == "openai"
-    assert after.json()["model"] == "gpt-5.4-mini"
-
-
-async def test_put_settings_rejects_a_keyless_provider(
-    authenticated_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(settings, "anthropic_api_key", None)
-
-    resp = await authenticated_client.put(
-        "/admin/compose/settings", json={"provider": "anthropic", "model": "claude-sonnet-4-6"}
-    )
-
-    assert resp.status_code == 400
-
-
-# --- GET /admin/daily/queue -------------------------------------------------------
-
-
-async def test_queue_groups_upcoming_days_with_counts_and_gaps(
-    authenticated_client: AsyncClient, session: AsyncSession
-) -> None:
-    today = datetime.now(UTC).date()
-    await _add_daily(
-        session, on=today, meal_type=MealType.BREAKFAST, approval_status=ApprovalStatus.APPROVED
-    )
-    await _add_daily(
-        session, on=today, meal_type=MealType.LUNCH, approval_status=ApprovalStatus.PENDING
-    )
-    await _add_daily(
-        session, on=_TOMORROW, meal_type=MealType.DINNER, approval_status=ApprovalStatus.PENDING
-    )
-
-    resp = await authenticated_client.get("/admin/daily/queue")
-
-    assert resp.status_code == 200
-    days = resp.json()
-    assert [day["date"] for day in days] == [today.isoformat(), _TOMORROW.isoformat()]
-    first = days[0]
-    assert [slot["meal_type"] for slot in first["slots"]] == ["breakfast", "lunch"]
-    assert first["approved_count"] == 1
-    assert first["pending_count"] == 1
-    assert set(first["missing_meal_types"]) == {"dinner", "snack"}
-
-
 # --- auth gate --------------------------------------------------------------------
 
 
@@ -575,19 +492,16 @@ async def non_admin_client(client: AsyncClient, session: AsyncSession) -> AsyncC
     )
     await session.flush()
     resp = await client.post(
-        "/admin/auth/login", json={"email": "user@example.com", "password": "secret123"}
+        "/admin/login", data={"email": "user@example.com", "password": "secret123"}
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 303
     return client
 
 
 _PROTECTED = [
-    ("get", "/admin/compose/settings", None),
-    ("put", "/admin/compose/settings", {"provider": "openai", "model": "gpt-5.4-mini"}),
     ("post", "/admin/compose/curated", {"meal_type": "lunch"}),
     ("post", "/admin/compose/daily", {"meal_type": "lunch", "date": _TOMORROW.isoformat()}),
     ("post", "/admin/compose/daily/board", {"date": _TOMORROW.isoformat()}),
-    ("get", "/admin/daily/queue", None),
 ]
 
 

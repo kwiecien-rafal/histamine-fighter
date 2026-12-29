@@ -14,7 +14,7 @@ from pydantic import SecretStr
 
 from app.config import settings
 from app.llm.config import LLMRequestConfig
-from app.llm.errors import LLMConfigError, ProviderNotAvailableError
+from app.llm.errors import LLMConfigError
 from app.llm.langchain_factory import build_chat_model
 
 
@@ -90,11 +90,6 @@ def test_ollama_is_blocked_on_a_public_deployment(
     monkeypatch.setattr(settings, "public_deployment", True)
     with pytest.raises(LLMConfigError):
         build_chat_model(LLMRequestConfig(provider="ollama"))
-
-
-def test_reserved_provider_is_not_available() -> None:
-    with pytest.raises(ProviderNotAvailableError):
-        build_chat_model(LLMRequestConfig(provider="modal"))
 
 
 def test_unknown_provider_is_a_config_error() -> None:

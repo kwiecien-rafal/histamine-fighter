@@ -2,7 +2,7 @@
 
 The provider identity (:class:`Provider`), the per-provider defaults, and every
 resolution rule — key requirement, the Ollama deployment gate, OpenRouter's
-required model, unknown/reserved handling — live here once. ``build_chat_model``
+required model, unknown-name handling — live here once. ``build_chat_model``
 calls :func:`resolve_llm_config` and then only constructs the LangChain chat
 model, so the provider rules live in one place rather than in the factory.
 """
@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from app.config import settings
 from app.llm.config import LLMRequestConfig
-from app.llm.errors import LLMConfigError, ProviderNotAvailableError
+from app.llm.errors import LLMConfigError
 
 
 class Provider(StrEnum):
@@ -24,10 +24,6 @@ class Provider(StrEnum):
     GEMINI = "gemini"
     OLLAMA = "ollama"
 
-
-# Providers recognised by name but not wired up yet; requested explicitly they
-# are a 501, which is clearer than "unknown provider".
-RESERVED_PROVIDERS: frozenset[str] = frozenset({"modal"})
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -95,11 +91,8 @@ def resolve_llm_config(
 
 
 def _parse_provider(name: str) -> Provider:
-    key = name.strip().lower()
-    if key in RESERVED_PROVIDERS:
-        raise ProviderNotAvailableError(f"LLM provider '{key}' is not yet available.")
     try:
-        return Provider(key)
+        return Provider(name.strip().lower())
     except ValueError:
         raise LLMConfigError(f"Unknown LLM provider: '{name}'.") from None
 

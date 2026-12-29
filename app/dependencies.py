@@ -6,7 +6,6 @@ from fastapi.security import APIKeyCookie
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.dish_lookup import DishLookupAgent
-from app.agents.learn import LearnAgent
 from app.agents.recipe import RecipeAgent
 from app.config import settings
 from app.core.client_ip import client_ip, ip_bucket
@@ -27,8 +26,6 @@ from app.services.dish_lookup_service import DishLookupService
 from app.services.email_service import EmailService
 from app.services.generation_settings_service import GenerationSettingsService
 from app.services.ingredient_service import IngredientService
-from app.services.knowledge_service import KnowledgeService
-from app.services.learn_cache_service import LearnCacheService
 from app.services.lookup_cache_service import LookupCacheService
 from app.services.magic_link_service import MagicLinkService
 from app.services.meal_review_service import MealReviewService
@@ -49,20 +46,6 @@ def get_ingredient_service(
     return IngredientService(session)
 
 
-def get_knowledge_service(
-    session: AsyncSession = Depends(get_session),
-) -> KnowledgeService:
-    # get_embedder returns the process-wide singleton; the service takes it by
-    # constructor so a test can inject a deterministic stand-in instead.
-    return KnowledgeService(session, get_embedder())
-
-
-def get_learn_cache_service(
-    session: AsyncSession = Depends(get_session),
-) -> LearnCacheService:
-    return LearnCacheService(session)
-
-
 def get_lookup_cache_service(
     session: AsyncSession = Depends(get_session),
     ingredient_service: IngredientService = Depends(get_ingredient_service),
@@ -81,8 +64,8 @@ def get_dish_lookup_service(
 def get_meal_service(
     session: AsyncSession = Depends(get_session),
 ) -> MealService:
-    # Same embedder singleton as the knowledge retrieval; injected by constructor
-    # so a test can swap in a deterministic stand-in.
+    # get_embedder returns the process-wide singleton; the service takes it by
+    # constructor so a test can inject a deterministic stand-in instead.
     return MealService(session, get_embedder())
 
 
@@ -288,14 +271,3 @@ def build_recipe_agent(
     """Wire a request-scoped recipe agent; same key rules as the dish lookup."""
     chat = build_chat_model(resolved.config, allow_server_key=not settings.public_deployment)
     return RecipeAgent(chat=chat, service=service)
-
-
-def build_learn_agent(
-    resolved: RequestLLM = Depends(get_request_llm_config),
-    service: KnowledgeService = Depends(get_knowledge_service),
-) -> LearnAgent:
-    """Wire a request-scoped Learn agent: chat model + vector knowledge retrieval."""
-    chat = build_chat_model(
-        resolved.config, temperature=0.3, allow_server_key=not settings.public_deployment
-    )
-    return LearnAgent(chat=chat, service=service)

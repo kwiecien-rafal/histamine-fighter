@@ -1,9 +1,8 @@
 """Page tests for the shelf, one saved copy, and erasing an account.
 
 The saving rules themselves — the approval and reveal gates, the dedupe, the
-per-user cap — are covered against the JSON API in test_saved_meals.py, and these
-routes call those very handlers. What is asserted here is the browser's side: the
-form that reaches them, where a write redirects to, and what a refusal says.
+per-user cap — are covered against the service in test_saved_meals.py. What is
+asserted here is the browser's side: the form that reaches them, where a write redirects to, and what a refusal says.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -421,7 +420,7 @@ async def test_deleting_erases_the_account_and_signs_out(
 
 async def test_an_admin_is_not_offered_self_deletion(client: AsyncClient, admin_user: User) -> None:
     """Admin accounts are operator-managed, so the page must not offer the button."""
-    await client.post("/admin/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+    await client.post("/admin/login", data={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
 
     response = await client.get("/account/delete")
 

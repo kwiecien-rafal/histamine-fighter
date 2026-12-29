@@ -1,22 +1,22 @@
-"""Magic-link login: request (Turnstile, blocklist, rate limit) and verify
-(link token, 6-digit code, single use, expiry, signup controls)."""
+"""Magic-link login policy, driven through the login pages: request (Turnstile,
+blocklist) and verify (link token, 6-digit code, single use, expiry, signup controls)."""
 
 import re
 from datetime import timedelta
-from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
 from app.config import settings
-from app.core.ratelimit import limiter
 from app.core.security import create_access_token, create_purpose_token
 from app.models.magic_link_token import MagicLinkToken
 from app.models.user import User
+from app.schemas.auth import MagicLinkVerify
 from app.services.magic_link_service import MagicLinkService
 from tests.fakes import FakeQuotaService, quota_exhausted
 
@@ -41,7 +41,7 @@ def _attempts_on_test_session(monkeypatch: pytest.MonkeyPatch) -> None:
 async def _request_link(client: AsyncClient, email: str = EMAIL) -> dict[str, str]:
     """Request a magic link and return the dev-mode log's url and code."""
     with capture_logs() as logs:
-        resp = await client.post("/api/v1/auth/magic/request", json={"email": email})
+        resp = await client.post("/login", data={"email": email})
     assert resp.status_code == 200
     sent = next(log for log in logs if log["event"] == "email.magic_link.dev")
     return {"url": str(sent["url"]), "code": str(sent["code"])}
@@ -53,29 +53,30 @@ def _token_from_url(url: str) -> str:
     return match.group(1)
 
 
-# --- POST /api/v1/auth/magic/request ---------------------------------------------
+async def _redeem_link(client: AsyncClient, token: str) -> Response:
+    """Press the button on the emailed link's landing page."""
+    return await client.post("/login/verify", data={"token": token})
 
 
-async def test_request_answers_uniformly_and_logs_the_link_in_dev_mode(
-    client: AsyncClient,
-) -> None:
-    with capture_logs() as logs:
-        resp = await client.post("/api/v1/auth/magic/request", json={"email": EMAIL})
+async def _redeem_code(client: AsyncClient, code: str) -> Response:
+    """Submit the 6-digit code form."""
+    return await client.post("/login/code", data={"email": EMAIL, "code": code})
 
-    assert resp.status_code == 200
-    assert "sign-in email" in resp.json()["detail"]
-    sent = next(log for log in logs if log["event"] == "email.magic_link.dev")
-    assert "/login/verify?token=" in str(sent["url"])
-    assert re.fullmatch(r"\d{6}", str(sent["code"]))
+
+def _signed_in(response: Response) -> bool:
+    """Whether the response opened a session."""
+    return response.status_code == 303 and settings.session_cookie_name in response.headers.get(
+        "set-cookie", ""
+    )
+
+
+# --- requesting a link ------------------------------------------------------------
 
 
 async def test_request_refuses_disposable_domains(client: AsyncClient) -> None:
-    resp = await client.post(
-        "/api/v1/auth/magic/request", json={"email": "throwaway@mailinator.com"}
-    )
+    resp = await client.post("/login", data={"email": "throwaway@mailinator.com"})
 
-    assert resp.status_code == 400
-    assert "Disposable" in resp.json()["detail"]
+    assert "Disposable" in resp.text
 
 
 async def test_request_requires_turnstile_when_configured(
@@ -83,29 +84,14 @@ async def test_request_requires_turnstile_when_configured(
 ) -> None:
     monkeypatch.setattr(settings, "turnstile_secret_key", "secret")
 
-    resp = await client.post("/api/v1/auth/magic/request", json={"email": EMAIL})
+    with capture_logs() as logs:
+        resp = await client.post("/login", data={"email": EMAIL})
 
-    assert resp.status_code == 400
-    assert "Turnstile" in resp.json()["detail"]
-
-
-async def test_request_is_rate_limited(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(settings, "auth_rate_limit_per_minute", 2)
-    limiter.reset()
-    limiter.enabled = True
-    try:
-        for _ in range(2):
-            resp = await client.post("/api/v1/auth/magic/request", json={"email": EMAIL})
-            assert resp.status_code == 200
-        resp = await client.post("/api/v1/auth/magic/request", json={"email": EMAIL})
-        assert resp.status_code == 429
-    finally:
-        limiter.enabled = False
+    assert "bot check" in resp.text
+    assert not any(log["event"] == "email.magic_link.dev" for log in logs)
 
 
-# --- POST /api/v1/auth/magic/verify ----------------------------------------------
+# --- redeeming a link or code ------------------------------------------------------
 
 
 async def test_link_token_signs_in_and_creates_the_account(
@@ -115,18 +101,14 @@ async def test_link_token_signs_in_and_creates_the_account(
 ) -> None:
     sent = await _request_link(client)
 
-    resp = await client.post(
-        "/api/v1/auth/magic/verify", json={"token": _token_from_url(sent["url"])}
-    )
+    resp = await _redeem_link(client, _token_from_url(sent["url"]))
 
-    assert resp.status_code == 200
-    assert resp.json() == {"email": EMAIL, "role": "user"}
+    assert _signed_in(resp)
     cookie = resp.headers["set-cookie"]
     assert f"{settings.session_cookie_name}=" in cookie
     assert "HttpOnly" in cookie
     # Public users get the long TTL, not the admin's 60 minutes.
     assert f"Max-Age={settings.user_session_cookie_max_age}" in cookie
-    assert resp.headers["Cache-Control"] == "no-store"
 
     user = (await session.execute(select(User).where(User.email == EMAIL))).scalar_one()
     assert user.password_hash is None
@@ -139,43 +121,35 @@ async def test_link_token_is_single_use(client: AsyncClient) -> None:
     sent = await _request_link(client)
     token = _token_from_url(sent["url"])
 
-    first = await client.post("/api/v1/auth/magic/verify", json={"token": token})
-    second = await client.post("/api/v1/auth/magic/verify", json={"token": token})
+    first = await _redeem_link(client, token)
+    second = await _redeem_link(client, token)
 
-    assert first.status_code == 200
-    assert second.status_code == 401
+    assert _signed_in(first)
+    assert not _signed_in(second)
 
 
 async def test_new_link_invalidates_the_previous_one(client: AsyncClient) -> None:
     first = await _request_link(client)
     second = await _request_link(client)
 
-    stale = await client.post(
-        "/api/v1/auth/magic/verify", json={"token": _token_from_url(first["url"])}
-    )
-    live = await client.post(
-        "/api/v1/auth/magic/verify", json={"token": _token_from_url(second["url"])}
-    )
+    stale = await _redeem_link(client, _token_from_url(first["url"]))
+    live = await _redeem_link(client, _token_from_url(second["url"]))
 
-    assert stale.status_code == 401
-    assert live.status_code == 200
+    assert not _signed_in(stale)
+    assert _signed_in(live)
 
 
 async def test_code_checks_against_the_newest_link(client: AsyncClient) -> None:
     first = await _request_link(client)
     second = await _request_link(client)
 
-    stale = await client.post(
-        "/api/v1/auth/magic/verify", json={"email": EMAIL, "code": first["code"]}
-    )
+    stale = await _redeem_code(client, first["code"])
     # A matching stale code may exist by collision only; the newest must work.
-    live = await client.post(
-        "/api/v1/auth/magic/verify", json={"email": EMAIL, "code": second["code"]}
-    )
+    live = await _redeem_code(client, second["code"])
 
     if first["code"] != second["code"]:
-        assert stale.status_code == 401
-    assert live.status_code == 200
+        assert not _signed_in(stale)
+    assert _signed_in(live)
 
 
 async def test_expired_and_tampered_tokens_are_refused(client: AsyncClient) -> None:
@@ -185,8 +159,8 @@ async def test_expired_and_tampered_tokens_are_refused(client: AsyncClient) -> N
         "garbage",
         create_purpose_token("oauth_state", jti="x:y:z", ttl=timedelta(minutes=5)),
     ):
-        resp = await client.post("/api/v1/auth/magic/verify", json={"token": token})
-        assert resp.status_code == 401
+        resp = await _redeem_link(client, token)
+        assert not _signed_in(resp)
 
 
 async def test_session_token_cannot_be_replayed_as_a_magic_link(
@@ -194,20 +168,17 @@ async def test_session_token_cannot_be_replayed_as_a_magic_link(
 ) -> None:
     session_token = create_access_token(str(public_user.id), token_version=1)
 
-    resp = await client.post("/api/v1/auth/magic/verify", json={"token": session_token})
+    resp = await _redeem_link(client, session_token)
 
-    assert resp.status_code == 401
+    assert not _signed_in(resp)
 
 
 async def test_code_signs_in(client: AsyncClient) -> None:
     sent = await _request_link(client)
 
-    resp = await client.post(
-        "/api/v1/auth/magic/verify", json={"email": EMAIL, "code": sent["code"]}
-    )
+    resp = await _redeem_code(client, sent["code"])
 
-    assert resp.status_code == 200
-    assert resp.json()["email"] == EMAIL
+    assert _signed_in(resp)
 
 
 async def test_wrong_code_is_refused_and_attempts_cap_out(
@@ -218,23 +189,12 @@ async def test_wrong_code_is_refused_and_attempts_cap_out(
     wrong = "000000" if sent["code"] != "000000" else "111111"
 
     for _ in range(2):
-        resp = await client.post("/api/v1/auth/magic/verify", json={"email": EMAIL, "code": wrong})
-        assert resp.status_code == 401
+        resp = await _redeem_code(client, wrong)
+        assert not _signed_in(resp)
 
     # Past the cap even the right code is refused, so guessing is bounded.
-    resp = await client.post(
-        "/api/v1/auth/magic/verify", json={"email": EMAIL, "code": sent["code"]}
-    )
-    assert resp.status_code == 401
-
-
-async def test_verify_requires_exactly_one_path(client: AsyncClient) -> None:
-    both = {"token": "x", "email": EMAIL, "code": "123456"}
-    neither: dict[str, Any] = {}
-
-    for payload in (both, neither):
-        resp = await client.post("/api/v1/auth/magic/verify", json=payload)
-        assert resp.status_code == 422
+    resp = await _redeem_code(client, sent["code"])
+    assert not _signed_in(resp)
 
 
 async def test_signup_velocity_cap_refuses_new_accounts(
@@ -243,46 +203,36 @@ async def test_signup_velocity_cap_refuses_new_accounts(
     fake_quota.signup_error = quota_exhausted("signup_ip", limit=3)
     sent = await _request_link(client)
 
-    resp = await client.post(
-        "/api/v1/auth/magic/verify", json={"token": _token_from_url(sent["url"])}
-    )
+    resp = await _redeem_link(client, _token_from_url(sent["url"]))
 
-    assert resp.status_code == 429
-    assert resp.json()["quota"]["scope"] == "signup_ip"
-    assert "new accounts" in resp.json()["detail"]
+    assert not _signed_in(resp)
+    assert "new accounts" in resp.text
 
 
 async def test_admin_accounts_cannot_sign_in_via_magic_link(
     client: AsyncClient, admin_user: User
 ) -> None:
     # Inbox possession must never open the panel; the refusal is the same
-    # uniform 401 as any bad link, confirming nothing about the address.
+    # uniform answer as any bad link, confirming nothing about the address.
     sent = await _request_link(client, admin_user.email)
 
-    resp = await client.post(
-        "/api/v1/auth/magic/verify", json={"token": _token_from_url(sent["url"])}
-    )
+    resp = await _redeem_link(client, _token_from_url(sent["url"]))
 
-    assert resp.status_code == 401
-    assert settings.session_cookie_name not in resp.headers.get("set-cookie", "")
+    assert not _signed_in(resp)
+    assert "invalid or has expired" in resp.text
 
 
 async def test_plus_aliases_collapse_to_one_account(
     client: AsyncClient, session: AsyncSession
 ) -> None:
     sent = await _request_link(client, "gerald+news@example.com")
-    first = await client.post(
-        "/api/v1/auth/magic/verify", json={"token": _token_from_url(sent["url"])}
-    )
+    first = await _redeem_link(client, _token_from_url(sent["url"]))
     sent = await _request_link(client, "gerald+other@example.com")
-    second = await client.post(
-        "/api/v1/auth/magic/verify", json={"token": _token_from_url(sent["url"])}
-    )
+    second = await _redeem_link(client, _token_from_url(sent["url"]))
 
     # One inbox, one account, one quota: both aliases resolve to the base address.
-    assert first.status_code == 200
-    assert second.status_code == 200
-    assert first.json()["email"] == EMAIL
+    assert _signed_in(first)
+    assert _signed_in(second)
     users = (await session.execute(select(User))).scalars().all()
     assert [u.email for u in users] == [EMAIL]
 
@@ -294,8 +244,12 @@ async def test_inactive_account_cannot_sign_in(
     await session.flush()
     sent = await _request_link(client, public_user.email)
 
-    resp = await client.post(
-        "/api/v1/auth/magic/verify", json={"token": _token_from_url(sent["url"])}
-    )
+    resp = await _redeem_link(client, _token_from_url(sent["url"]))
 
-    assert resp.status_code == 401
+    assert not _signed_in(resp)
+
+
+def test_verify_requires_exactly_one_path() -> None:
+    for payload in ({"token": "x", "email": EMAIL, "code": "123456"}, {}):
+        with pytest.raises(ValidationError):
+            MagicLinkVerify.model_validate(payload)

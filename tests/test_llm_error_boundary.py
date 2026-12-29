@@ -1,61 +1,36 @@
-"""The LLM layer's domain errors must surface as HTTP status codes at the boundary.
-
-The dish-lookup route resolves the LLM client from request headers via a
-dependency, so a bad provider header fails before any model call; these tests
-prove the exception handlers map the domain errors to 400/501.
-"""
+"""The LLM layer's domain errors must surface as HTTP status codes at the boundary."""
 
 import pytest
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
-from app.dependencies import build_dish_lookup_agent
-from app.llm.errors import LLMInvocationError, LLMRejectedError
-
-
-async def test_unknown_provider_header_yields_400(client: AsyncClient) -> None:
-    resp = await client.post(
-        "/api/v1/meals/propose",
-        json={"dish": "omelette"},
-        headers={"X-LLM-Provider": "banana"},
-    )
-    assert resp.status_code == 400
-
-
-async def test_reserved_provider_header_yields_501(client: AsyncClient) -> None:
-    resp = await client.post(
-        "/api/v1/meals/propose",
-        json={"dish": "omelette"},
-        headers={"X-LLM-Provider": "modal"},
-    )
-    assert resp.status_code == 501
-
-
-class _FailingAgent:
-    """Stands in for DishLookupAgent, failing the way a test names."""
-
-    def __init__(self, failure: Exception) -> None:
-        self._failure = failure
-
-    async def propose(self, dish: str) -> None:
-        raise self._failure
+from app.llm.errors import (
+    LLMConfigError,
+    LLMInvocationError,
+    LLMRejectedError,
+    ProviderNotAvailableError,
+)
 
 
 @pytest.mark.parametrize(
     ("failure", "status"),
     [
+        (LLMConfigError("no such provider"), 400),
+        (ProviderNotAvailableError("not wired up yet"), 501),
         (LLMRejectedError("the provider would not run that model"), 400),
         (LLMInvocationError("the model would not answer"), 502),
     ],
 )
-async def test_a_failed_call_maps_to_its_status(
-    test_app: FastAPI, failure: Exception, status: int
+async def test_a_domain_error_maps_to_its_status(
+    test_app: FastAPI, client: AsyncClient, failure: Exception, status: int
 ) -> None:
     """A refusal is the caller's model or key (400); anything else is upstream (502)."""
-    test_app.dependency_overrides[build_dish_lookup_agent] = lambda: _FailingAgent(failure)
 
-    transport = ASGITransport(app=test_app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        resp = await client.post("/api/v1/meals/propose", json={"dish": "omelette"})
+    @test_app.get("/failing")
+    async def failing() -> None:
+        raise failure
 
-    assert resp.status_code == status
+    response = await client.get("/failing")
+
+    assert response.status_code == status
+    assert response.json() == {"detail": str(failure)}

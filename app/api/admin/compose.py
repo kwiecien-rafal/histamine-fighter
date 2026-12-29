@@ -1,13 +1,12 @@
-"""Admin compose: stream a live composition into a pending row, and set the model.
+"""Admin compose: stream a live composition into a pending row.
 
 Every route is gated by ``require_admin``. The streaming routes share one
 process-local lock so an operator's repeated triggers cannot overlap into several
 concurrent multi-call LLM runs within a worker (per-worker, see ``_compose_lock``).
 Each persists the finished, trace-carrying meal as pending review and confirms it with
 a ``saved`` frame: curated into the pool, daily into a dated slot, and the board route
-fills every open slot of a date in one stream. The settings routes
-read and set the operator's composer provider/model, validated through the single
-source of provider truth so a keyless or gated choice can never be saved.
+fills every open slot of a date in one stream. The composer's provider and model are
+set from the panel's own form.
 """
 
 import asyncio
@@ -28,26 +27,21 @@ from app.core.ratelimit import limiter, llm_rate_limit
 from app.dependencies import (
     get_composer_streamer,
     get_daily_service,
-    get_generation_settings_service,
     require_admin,
 )
 from app.embeddings import Embedder, get_embedder
 from app.enums import ApprovalStatus, MealType
 from app.llm.errors import LLMError
-from app.llm.providers import selectable_providers
 from app.models import DailySuggestion
 from app.models.user import User
 from app.schemas.admin import (
     ComposeBoardRequest,
     ComposeDailyRequest,
     ComposeRequest,
-    ComposeSettingsRead,
-    ComposeSettingsUpdate,
 )
 from app.schemas.meal import BoardSummaryEvent, ComposedMeal, SlotStartEvent
 from app.services.composer_streamer import ComposerStreamer, Persist
 from app.services.daily_service import DailyService
-from app.services.generation_settings_service import GenerationSettingsService
 from app.services.meal_service import MealService
 
 log = structlog.get_logger(__name__)
@@ -267,32 +261,3 @@ async def compose_daily_board(
     if not open_types:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_BOARD_FULL)
     return _locked_sse(_board_frames(payload.date, open_types, streamer, now=now), run="board")
-
-
-@router.get("/settings", response_model=ComposeSettingsRead)
-async def read_settings(
-    _admin: User = Depends(require_admin),
-    service: GenerationSettingsService = Depends(get_generation_settings_service),
-) -> ComposeSettingsRead:
-    """Return the operator-set composer provider/model and the providers available."""
-    row = await service.get()
-    return ComposeSettingsRead(
-        provider=row.composer_provider,
-        model=row.composer_model,
-        available_providers=selectable_providers(),
-    )
-
-
-@router.put("/settings", response_model=ComposeSettingsRead)
-async def update_settings(
-    payload: ComposeSettingsUpdate,
-    admin: User = Depends(require_admin),
-    service: GenerationSettingsService = Depends(get_generation_settings_service),
-) -> ComposeSettingsRead:
-    """Set the composer provider/model, validated through the provider truth source."""
-    row = await service.set_composer(payload.provider.value, payload.model, actor=admin.email)
-    return ComposeSettingsRead(
-        provider=row.composer_provider,
-        model=row.composer_model,
-        available_providers=selectable_providers(),
-    )

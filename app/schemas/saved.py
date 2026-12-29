@@ -176,12 +176,6 @@ class SavedMealDetail(SavedMealCard):
     recipe_model: str | None
 
 
-class SavedMealPage(BaseModel):
-    """Every saved meal for the signed-in user; capped, so no paging needed."""
-
-    items: list[SavedMealCard]
-
-
 class SavedRecipeResponse(BaseModel):
     """The saved meal after a recipe request, plus that call's provenance.
 

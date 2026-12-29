@@ -18,14 +18,9 @@ class Settings(BaseSettings):
 
     debug: bool = True
 
-    # Browser origins allowed to call the JSON API cross-origin. The app's own pages
-    # are same-origin and never need an entry here; this is only for third-party
-    # clients of /api/v1, so the default trusts none.
-    cors_origins: list[str] = []
-
     public_deployment: bool = False
 
-    # Admin auth: signs the JWT issued at /admin/auth/login. Sourced from the
+    # Admin auth: signs the JWT issued at /admin/login. Sourced from the
     # environment in production; the dev placeholder is rejected there.
     jwt_signing_key: str = DEV_JWT_SIGNING_KEY
     jwt_algorithm: str = "HS256"
@@ -92,17 +87,9 @@ class Settings(BaseSettings):
     # Tighter per-IP ceiling on admin credential checks, to blunt brute force.
     auth_rate_limit_per_minute: int = 5
 
-    # Per-IP ceiling on saved-meal writes. Roomier than the auth limit: a burst of
-    # save taps across a board is normal use, not an attack.
-    save_rate_limit_per_minute: int = 30
-
     # Most saved meals one account may hold; an abuse bound on storage, not a
     # product limit a real user should ever meet.
     saved_meals_cap: int = Field(default=200, ge=1)
-
-    # How long a cached Learn answer stays valid. Re-seeding the knowledge
-    # corpus clears the cache regardless.
-    learn_cache_ttl_days: int = 7
 
     # How long cached dish-lookup rows stay valid. Deliberately long: a cached
     # assessment is re-graded against the live index before it is served, so

@@ -1,7 +1,7 @@
 """Smoke test for the real embedding backend (marked: downloads the model).
 
 Mechanical only — it proves the embedder runs and is stable. Retrieval relevance
-is evaluated for the knowledge layer (Phase 2), not here.
+is evaluated in test_meal_retrieval_eval.py, not here.
 """
 
 import pytest

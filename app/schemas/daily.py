@@ -2,14 +2,14 @@
 
 A board is either ``locked`` (before its reveal time, or not yet approved) or
 ``revealed`` (the meal cards, each carrying its own model and replayable trace). The
-two share the ``status`` discriminator so the frontend can switch on one field.
+two share the ``status`` field so a template can switch on it.
 No verdict field travels on a card: a daily meal cleared the index when composed
 and was approved by an admin, so membership is the signal; the client derives its
 badge from the card's ``cautioned_ingredients``.
 """
 
 import datetime as dt
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -74,7 +74,3 @@ class RevealedBoard(BaseModel):
         default_factory=LLMUsage,
         description="Total token usage of composing the day's meals.",
     )
-
-
-# Discriminated on ``status`` so clients and the OpenAPI schema branch on one field.
-DailyBoard = Annotated[LockedBoard | RevealedBoard, Field(discriminator="status")]

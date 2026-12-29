@@ -9,18 +9,13 @@ import httpx
 import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.admin import auth as admin_auth
 from app.api.admin import compose as admin_compose
-from app.api.admin import daily as admin_daily
-from app.api.admin import meals as admin_meals
-from app.api.v1 import auth, daily, histamine, learn, meals, saved_meals
 from app.config import settings
 from app.core.client_ip import warn_if_unproxied
 from app.core.disposable_domains import warm_blocklist
@@ -44,7 +39,7 @@ from app.web.deps import STATIC_DIR, templates
 logger = structlog.get_logger(__name__)
 
 # State-changing methods guarded by the Origin check. GET/HEAD/OPTIONS are safe and
-# are how CORS preflight and simple reads flow, so they pass through untouched.
+# change nothing, so they pass through untouched.
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 # Hardening headers set on every response. HSTS is conditional
@@ -57,7 +52,7 @@ _SECURITY_HEADERS = {
 
 # Path prefixes whose errors must stay machine-readable. Everything else is a page a
 # browser asked for, so its 404 is rendered as one.
-_JSON_ERROR_PREFIXES = ("/api/", "/admin/", "/static/")
+_JSON_ERROR_PREFIXES = ("/admin/", "/static/")
 
 
 def _is_same_origin(request: Request, origin: str) -> bool:
@@ -132,14 +127,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="Histamine Fighter", debug=settings.debug, lifespan=lifespan)
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
     app.add_exception_handler(LLMConfigError, _domain_error_handler(400))
     app.add_exception_handler(ProviderNotAvailableError, _domain_error_handler(501))
     app.add_exception_handler(LLMRejectedError, _domain_error_handler(400))
@@ -202,12 +189,11 @@ def create_app() -> FastAPI:
     async def enforce_origin(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        """Reject a state-changing request from an Origin we do not trust."""
+        """Reject a state-changing request sent from any other site."""
         origin = request.headers.get("origin")
         if (
             request.method in _UNSAFE_METHODS
             and origin is not None
-            and origin not in settings.cors_origins
             and not _is_same_origin(request, origin)
         ):
             return JSONResponse(
@@ -256,18 +242,7 @@ def create_app() -> FastAPI:
         finally:
             structlog.contextvars.clear_contextvars()
 
-    app.include_router(histamine.router)
-    app.include_router(meals.router)
-    app.include_router(learn.router)
-    app.include_router(daily.router)
-    app.include_router(saved_meals.router)
-    app.include_router(auth.router)
-    app.include_router(admin_auth.router)
-    app.include_router(admin_meals.router)
-    app.include_router(admin_daily.router)
     app.include_router(admin_compose.router)
-    # The server-rendered pages take the bare paths, below every /api/v1 and /admin
-    # prefix, so the JSON API keeps its own namespace and the two cannot collide.
     app.include_router(web_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

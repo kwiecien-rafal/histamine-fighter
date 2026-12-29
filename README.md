@@ -4,13 +4,13 @@ Agentic meal assistant for histamine intolerance: **get a low-histamine swap of 
 
 Histamine Fighter is an AI-first web app for people struggling with histamine intolerance, and having to constantly come up with dishes that are light on histamine.
 
-> Status: work in progress. The schema, API, and UI still change rapidly. Currently only available if you fork the code and run the app yourself locally. I'm keeping this README minimal for now to reduce liability.
+> Status: work in progress. The schema and UI still change rapidly. Currently only available if you fork the code and run the app yourself locally. I'm keeping this README minimal for now to reduce liability.
 
 Current main functionalities:
 
 - **Dish lookup:** Input a dish of your choosing and get a low-histamine version suggestion with detailed ingredients.
 - **Daily board:** Every day an AI Composer Agent generates four dishes for the day (breakfast, lunch, dinner, snack) from scratch.
-- **[WIP] Learn:** Retrieval-grounded answers over a curated histamine knowledge base.
+- **[WIP] Learn:** Static, sourced articles about histamine. Drafts, pending human accuracy review.
 - **Bring your own model:** OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama (available only for local builds), switchable per request from the in-app settings.
 
 ## Table of Contents
@@ -34,7 +34,7 @@ The issue at hand is that even if we know a dish ingredient is either heavy on h
 
 - **Backend.** FastAPI (async), SQLAlchemy 2, Pydantic v2. Business logic lives in a service layer with no HTTP awareness.
 - **AI layer.** LangChain chat models behind one swappable seam. Agents return typed Pydantic results. Prompts stored Markdown files.
-- **Retrieval.** Postgres with pgvector and local fastembed embeddings back the Learn answers and meal composition.
+- **Retrieval.** Postgres with pgvector and local fastembed embeddings back meal composition.
 - **Frontend.** Server-rendered Jinja2 pages with htmx for the interactive steps, served by FastAPI app.
 
 Using: Python 3.12, FastAPI, SQLAlchemy (async), Alembic, LangChain, pgvector, fastembed, Jinja2, htmx, Docker Compose, Postgres 16.
@@ -68,12 +68,11 @@ docker compose up -d db
 # 2. Apply the schema and seed the factual data (run from the host)
 uv run alembic upgrade head
 uv run python -m app.scripts.seed_histamine_db
-uv run python -m app.scripts.seed_knowledge
 
 # 3. Create an admin account (you can skip this if all you want is the dish replacement)
 uv run python -m app.scripts.create_admin --email you@example.com
 
-# 4. Start the app (one service, serving both the pages and the API)
+# 4. Start the app
 docker compose up -d --build backend
 ```
 

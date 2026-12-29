@@ -1,7 +1,6 @@
 """Row factories shared by the server-rendered page tests.
 
-The pages read the same tables as the JSON API, so these build the smallest rows
-that still exercise every branch a template has: a recipe, a caution note, and a
+These build the smallest rows that still exercise every branch a template has: a recipe, a caution note, and a
 trace all render differently from their absence.
 """
 
@@ -13,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.embeddings import EMBEDDING_DIM
 from app.enums import ApprovalStatus, MealType, SafetyLevel, SavedMealTag, SaveSource
-from app.models import CuratedMeal, DailySuggestion, KnowledgeChunk, SavedMeal
+from app.models import CuratedMeal, DailySuggestion, SavedMeal
 
 ZERO_VECTOR = [0.0] * EMBEDDING_DIM
 DEFAULT_TRACE = [
@@ -87,28 +86,6 @@ async def add_daily_suggestion(
     session.add(row)
     await session.flush()
     return row
-
-
-async def add_knowledge_chunk(
-    session: AsyncSession,
-    *,
-    slug: str,
-    title: str,
-    topic: str,
-) -> KnowledgeChunk:
-    """One corpus passage, enough for the Learn hub's topic index to list its document."""
-    chunk = KnowledgeChunk(
-        slug=slug,
-        title=title,
-        source="SIGHI",
-        topic=topic,
-        chunk_index=0,
-        content="Diamine oxidase breaks down histamine in the gut.",
-        embedding=ZERO_VECTOR,
-    )
-    session.add(chunk)
-    await session.flush()
-    return chunk
 
 
 async def add_saved_meal(

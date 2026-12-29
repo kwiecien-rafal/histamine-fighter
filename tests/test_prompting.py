@@ -18,7 +18,6 @@ from app.agents.dish_lookup import (
     _PROPOSE_TAGS,
     _SYNTHESIS_TAGS,
 )
-from app.agents.learn import _LEARN_TAGS
 from app.agents.prompting import PromptRenderError, load_prompt, render_prompt, strip_region_tags
 
 # Opening or closing form of a region delimiter, e.g. <verdict> or </verdict>.
@@ -31,8 +30,6 @@ _TEMPLATES = [
     "dish_lookup/synthesis_user",
     "dish_lookup/adapt_system",
     "dish_lookup/adapt_user",
-    "learn/system",
-    "learn/user",
 ]
 
 
@@ -106,7 +103,6 @@ def test_strip_region_tags_with_no_tags_is_a_passthrough() -> None:
         ("dish_lookup/synthesis_user", _SYNTHESIS_TAGS),
         ("dish_lookup/alternatives_user", _ALTERNATIVES_TAGS),
         ("dish_lookup/adapt_user", _ADAPT_TAGS),
-        ("learn/user", _LEARN_TAGS),
     ],
 )
 def test_strip_tag_set_matches_its_template_regions(
@@ -151,7 +147,6 @@ def test_real_templates_load_with_includes_resolved(name: str) -> None:
         "dish_lookup/propose_system",
         "dish_lookup/synthesis_system",
         "dish_lookup/adapt_system",
-        "learn/system",
     ],
 )
 def test_system_prompts_assemble_with_shared_identity(name: str) -> None:

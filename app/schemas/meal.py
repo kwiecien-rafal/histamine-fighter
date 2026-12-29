@@ -688,7 +688,7 @@ class PublicMealCard(BaseModel):
 
     The list ships no ingredients, recipe, or trace, only whether a recipe and a
     replayable trace exist (``has_recipe`` / ``has_trace``), so a page of many meals
-    stays small; the full detail loads from ``GET /api/v1/meals/{id}`` on click. The
+    stays small; the full detail loads from ``/meals/{id}`` on click. The
     ``id`` is the stable key and the deep link to that detail.
     """
 
@@ -706,13 +706,6 @@ class PublicMealDetail(PublicMealView):
     """One approved meal in full: the deep-linked detail with recipe and replay trace."""
 
     id: UUID
-
-
-class PublicMealPage(BaseModel):
-    """One page of the browse plus the total approved count, so the client can page."""
-
-    items: list[PublicMealCard]
-    total: int
 
 
 class ComposedMealCard(BaseModel):

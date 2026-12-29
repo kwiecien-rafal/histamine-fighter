@@ -1,8 +1,8 @@
 """The admin panel: the review queues, the moderation actions, and the live composer.
 
-Every write drives the JSON admin router's own handler, so the approval stamps, the
-index re-check that gates an edit, and the manual-meal safety gate keep exactly one
-implementation; these routes turn a form into that call and its refusal into page copy.
+Every write goes through the service layer, which owns the approval stamps, the index
+re-check that gates an edit, and the manual-meal safety gate; these routes turn a form
+into that call and its refusal into page copy.
 
 Composition is the exception. Its endpoints stream Server-Sent Events over a POST, which
 neither a form nor htmx's SSE extension can consume (EventSource is GET-only), so the
@@ -13,8 +13,8 @@ Values are shown as the domain states them — ``pending``, ``breakfast``, the m
 name — rather than in the site's branded wording, so admin tooling stays neutral and
 readable.
 
-Pages live at ``/admin`` and their writes under ``/admin/ui/*``, clear of the JSON routers
-at ``/admin/{auth,meals,daily,compose}``.
+Pages live at ``/admin`` and their writes under ``/admin/ui/*``, clear of the
+streaming routes at ``/admin/compose``.
 """
 
 from datetime import UTC, date, datetime, timedelta
@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.client_ip import client_ip
+from app.core.ratelimit import auth_rate_limit, limiter
 from app.core.security import create_access_token
 from app.core.session_cookie import set_session_cookie
 from app.db.session import get_session
@@ -74,8 +75,7 @@ from app.web.deps import confirmed_ingredients, known_categories, read_known_cat
 
 router = APIRouter(prefix="/admin")
 
-# What a moderation button may ask for. Each maps to the JSON router's own handler, so
-# the actor stamp and the audit logging keep one implementation.
+# What a moderation button may ask for.
 ModerationAction = Literal["approve", "reject", "delete"]
 
 # A row that either review queue can hand to an edit form.
@@ -123,7 +123,7 @@ class MealForm:
     one text input per ingredient from the shared editor macro, the recipe one step per
     line, tags comma separated. Read back here and handed to the admin schemas, whose
     normalizers do the trimming, deduping, and capping — so a page edit can only store
-    what the JSON API would have accepted.
+    what the composer could have produced.
 
     Ingredient categories ride in the editor's hidden field rather than being re-read
     from the stored row, so one dependency still serves all three writes — the create
@@ -222,7 +222,7 @@ async def sign_in(
 
     signed_in = RedirectResponse("/admin", status_code=status.HTTP_303_SEE_OTHER)
     try:
-        user = await user_service.authenticate_admin(payload, ip=client_ip(request))
+        user = await _authenticate(request, payload, user_service)
         set_session_cookie(
             signed_in,
             create_access_token(str(user.id), token_version=user.token_version),
@@ -237,6 +237,14 @@ async def sign_in(
             request, email=email, error="Too many attempts. Wait a minute, then try again."
         )
     return signed_in
+
+
+@limiter.limit(auth_rate_limit)
+async def _authenticate(
+    request: Request, payload: AdminLoginRequest, user_service: UserService
+) -> User:
+    """Check an admin's password under the per-IP limit that blunts brute force."""
+    return await user_service.authenticate_admin(payload, ip=client_ip(request))
 
 
 @router.post("/ui/settings", name="web.admin_settings")

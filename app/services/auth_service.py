@@ -1,9 +1,8 @@
-"""Sign-in and account erasure, shared by the JSON auth routes and the login pages.
+"""Sign-in and account erasure behind the login pages.
 
-Both presentations run the same steps: prove the request is human and the address
-usable, spend the per-IP caps, issue or redeem the single-use token, and resolve it
-to an account. Only the wording of a refusal differs — a status code or a line on
-the form — so refusals raise domain errors here and each boundary words them.
+The steps: prove the request is human and the address usable, spend the per-IP caps,
+issue or redeem the single-use token, and resolve it to an account. Refusals raise
+domain errors here and the page words them.
 
 The session cookie stays with the caller: this service never sees a ``Response``, so
 minting and clearing remain where the HTTP lives.
@@ -44,7 +43,6 @@ class DisposableEmailRefused(Exception):
 
     The one refusal that is not answered uniformly: the caller must be told the
     address cannot work, and disposability is public knowledge, not account state.
-    The API boundary maps this to 400.
     """
 
 
@@ -53,12 +51,12 @@ class InvalidSignInAttempt(Exception):
 
     Expired, consumed, tampered, wrong-code, an admin address, and a deactivated
     account all raise this identically, so the answer never narrows an attacker's
-    search. The API boundary maps this to 401.
+    search.
     """
 
 
 class SelfServeDeletionRefused(Exception):
-    """A non-public account tried to erase itself. The API boundary maps this to 403."""
+    """A non-public account tried to erase itself."""
 
 
 class AuthService:
@@ -118,7 +116,7 @@ class AuthService:
             await self._quota.charge_signup(ip_bucket(ip))
             user = await self._users.register_public_user(email, created_from_ip=ip)
         if user.role is Role.ADMIN:
-            # Admin auth is the password at /admin/auth, deliberately: inbox
+            # Admin auth is the password at /admin/login, deliberately: inbox
             # possession must never be enough for the panel. The uniform refusal
             # means it does not confirm the address belongs to an admin.
             log.warning("auth.login.admin_refused", email=mask_email(email), client=ip)

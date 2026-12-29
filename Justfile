@@ -33,10 +33,9 @@ db:
 migrate:
     uv run alembic upgrade head
 
-# seed the histamine index and the knowledge base
+# seed the histamine index
 seed:
     uv run python -m app.scripts.seed_histamine_db
-    uv run python -m app.scripts.seed_knowledge
 
 # build and start the app container
 up:

@@ -46,12 +46,12 @@ class SavedMealNotFound(Exception):
 
     One error for both because they answer the same way on purpose: an unknown id,
     someone else's id, and a source that is not public yet must be indistinguishable,
-    or a 404 becomes a probe. The API boundary maps this to 404.
+    or a 404 becomes a probe.
     """
 
 
 class SaveLimitReached(Exception):
-    """The user is at the per-account save cap. The API boundary maps this to 409."""
+    """The user is at the per-account save cap."""
 
     def __init__(self, cap: int) -> None:
         self.cap = cap

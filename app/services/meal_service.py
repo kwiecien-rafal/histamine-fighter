@@ -97,11 +97,11 @@ class MealService:
     # relevance, not a safety signal. The floor keeps a weak long-tail neighbour
     # from surfacing as a confident "from our kitchen" pick. The caller falls back
     # to generation instead. Tied to the embedding model, so re-tune via the meal
-    # retrieval eval if the model changes, exactly as the knowledge floor is.
+    # retrieval eval if the model changes.
     default_min_similarity = 0.75
-    # Queries are dish names or short flavour-term lists, so this is generous and
-    # deliberately its own value, not the knowledge Q&A cap: anything longer is a
-    # caller bug, not a real query, and must not run as an oversized embed.
+    # Queries are dish names or short flavour-term lists, so this is generous:
+    # anything longer is a caller bug, not a real query, and must not run as an
+    # oversized embed.
     max_query_length = 512
 
     def __init__(
@@ -204,15 +204,6 @@ class MealService:
             if len(meals) == limit:
                 break
         return meals
-
-    async def count_approved(self) -> int:
-        """How many meals are in the public pool, for callers that want the size only."""
-        result = await self._session.execute(
-            select(func.count())
-            .select_from(CuratedMeal)
-            .where(CuratedMeal.approval_status == ApprovalStatus.APPROVED)
-        )
-        return int(result.scalar_one())
 
     async def list_approved(
         self, *, meal_type: MealType | None = None, limit: int, offset: int = 0

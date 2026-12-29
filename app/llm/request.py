@@ -18,7 +18,7 @@ class RequestLLM:
     """A resolved per-request LLM config and its deferred shared-tier charge.
 
     The charge is held back until the caller reaches the actual model call, past
-    body validation, the burst limiter, and the Learn cache, so a rejected or
+    body validation and the lookup cache, so a rejected or
     cached request never spends the daily allowance. ``charge`` is a one-shot:
     the first call spends, later calls are no-ops, and a failed charge does not
     re-arm (the request is already being rejected). A caller that resolves the

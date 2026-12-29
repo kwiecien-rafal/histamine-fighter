@@ -2,9 +2,8 @@
 
 ``find_candidates`` is the shared retrieval primitive: given a free-text
 ingredient name it returns the relevant rows from the index, ranked, each
-tagged with how it matched. The public endpoint shows these directly; the
-dish-lookup agent (later) reasons over them with full dish context and applies
-the cautious final verdict.
+tagged with how it matched. The dish-lookup agent reasons over them with full dish
+context and applies the cautious final verdict.
 
 Retrieval is tiered — exact name, then aliases, then fuzzy — and the strongest
 curated tier that hits wins outright, so a trigram neighbour can never dilute a

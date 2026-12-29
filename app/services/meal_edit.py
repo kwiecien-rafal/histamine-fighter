@@ -12,8 +12,8 @@ confirming it would be confirming blind.
 
 Two helpers split the work: ``verify_edit`` re-derives the verdict via the shared
 ``verify_submission``; ``ensure_safe`` applies the policy and raises. The refusals are
-domain errors, not HTTP ones, so the JSON API maps them to status codes and the admin
-pages word them into the form the submission came from.
+domain errors, not HTTP ones, so the admin pages can word them into the form the
+submission came from.
 """
 
 from app.agents.meal_verification import MealVerification
@@ -27,7 +27,7 @@ _EDIT_UNVERIFIABLE = "Some ingredients could not be checked against the index. T
 
 
 class UnsafeMealEdit(Exception):
-    """The index gate refused the submission. The API boundary maps this to 422.
+    """The index gate refused the submission.
 
     Carries the flagged ingredients and whether the same submission would be accepted
     with the admin's confirmation ticked, since the form has to say both.
@@ -41,11 +41,11 @@ class UnsafeMealEdit(Exception):
 
 
 class EditTargetMissing(Exception):
-    """The row being edited is gone. The API boundary maps this to 404."""
+    """The row being edited is gone."""
 
 
 class EditTargetNotPending(Exception):
-    """Only a pending row can be edited. The API boundary maps this to 409."""
+    """Only a pending row can be edited."""
 
 
 async def verify_edit(service: IngredientService, payload: MealEditFields) -> MealVerification:

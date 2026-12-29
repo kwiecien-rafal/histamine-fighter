@@ -1,8 +1,6 @@
-"""Per-IP rate limiting for the public API (slowapi).
+"""Per-IP rate limiting (slowapi).
 
-One process-wide ``Limiter``; routes opt in with ``@limiter.limit(...)``. Only
-the LLM-backed endpoints are limited for now — they are the ones that spend
-money. The limit is read from settings per request so it stays configurable via
+One process-wide ``Limiter``; routes opt in with ``@limiter.limit(...)``. The limit is read from settings per request so it stays configurable via
 ``RATE_LIMIT_PER_MINUTE`` without re-decorating.
 
 Behind a reverse proxy the remote address is the proxy's; real client IPs need
@@ -33,8 +31,3 @@ def llm_rate_limit() -> str:
 def auth_rate_limit() -> str:
     """A tight per-IP limit on credential checks, to blunt password brute force."""
     return f"{settings.auth_rate_limit_per_minute}/minute"
-
-
-def save_rate_limit() -> str:
-    """The per-IP limit on saved-meal writes, roomy enough for a board of save taps."""
-    return f"{settings.save_rate_limit_per_minute}/minute"

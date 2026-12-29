@@ -28,14 +28,12 @@ from app.db.base import Base
 from app.db.session import get_session
 from app.dependencies import (
     get_http_client,
-    get_knowledge_service,
     get_meal_service,
     get_quota_service,
 )
 from app.enums import Role
 from app.main import create_app
 from app.models.user import User
-from app.services.knowledge_service import KnowledgeService
 from app.services.meal_service import MealService
 from tests.fakes import FakeEmbedder, FakeQuotaService, refusing_http_client
 
@@ -130,16 +128,12 @@ async def test_app(session: AsyncSession, fake_quota: FakeQuotaService) -> Async
     async def _use_test_session() -> AsyncIterator[AsyncSession]:
         yield session
 
-    def _use_fake_embedder() -> KnowledgeService:
-        return KnowledgeService(session, FakeEmbedder())
-
     def _use_fake_meal_service() -> MealService:
         return MealService(session, FakeEmbedder())
 
     app.dependency_overrides[get_session] = _use_test_session
-    # The real embedder would download a model on first use; API tests retrieve
+    # The real embedder would download a model on first use; tests retrieve
     # through the deterministic fake instead.
-    app.dependency_overrides[get_knowledge_service] = _use_fake_embedder
     app.dependency_overrides[get_meal_service] = _use_fake_meal_service
     app.dependency_overrides[get_quota_service] = lambda: fake_quota
     # Nothing in the suite may reach the network; OAuth tests override this with
@@ -180,9 +174,9 @@ async def admin_user(session: AsyncSession) -> User:
 async def authenticated_client(client: AsyncClient, admin_user: User) -> AsyncClient:
     """A client that has logged in, so it carries the httpOnly session cookie."""
     resp = await client.post(
-        "/admin/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+        "/admin/login", data={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 303
     return client
 
 

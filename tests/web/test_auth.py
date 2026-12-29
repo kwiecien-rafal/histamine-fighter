@@ -1,10 +1,9 @@
 """Page tests for signing in, the emailed-link landing, and the account controls.
 
-The pages drive the same handlers the JSON API exposes, so what is asserted here is
-the browser's side of the flow: which form comes back, what a failure says, and that
-the session cookie is set or cleared. The login policy itself — the caps, the
-blocklist, the attempt limit, the admin refusal — is covered against the API in
-test_magic_link.py and is not re-tested through the HTML.
+What is asserted here is the browser's side of the flow: which form comes back, what
+a failure says, and that the session cookie is set or cleared. The login policy itself
+— the caps, the blocklist, the attempt limit, the admin refusal — is covered in
+test_magic_link.py.
 """
 
 import re
@@ -70,7 +69,7 @@ async def test_login_page_hides_oauth_buttons_when_no_provider_is_configured(
 ) -> None:
     response = await client.get("/login")
 
-    assert "/api/v1/auth/oauth/" not in response.text
+    assert "/login/oauth/" not in response.text
 
 
 async def test_login_page_links_a_configured_oauth_provider(
@@ -81,10 +80,10 @@ async def test_login_page_links_a_configured_oauth_provider(
 
     response = await client.get("/login")
 
-    assert 'href="/api/v1/auth/oauth/google/start"' in response.text
+    assert 'href="/login/oauth/google/start"' in response.text
     assert "Continue with Google" in response.text
     # The unconfigured provider stays off the page (the footer's GitHub link is not it).
-    assert "/api/v1/auth/oauth/github/start" not in response.text
+    assert "/login/oauth/github/start" not in response.text
 
 
 async def test_login_page_renders_the_turnstile_widget_when_configured(

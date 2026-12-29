@@ -1,14 +1,12 @@
 """The signed-in visitor's shelf: saved meals, one saved copy, and its edits.
 
-Saving, editing, the lazy recipe, and removal all run through the JSON API's own
-handlers, so the per-user cap, the approval and reveal gates, the shared-tier
-charge, and the write rate limits keep exactly one implementation. These routes
-turn a form into that call and its refusal into page copy.
+The per-user cap, the approval and reveal gates, and the shared-tier charge live in
+``SavedMealService``. These routes turn a form into that call and its refusal into
+page copy.
 
 The edit form is plain HTML: ingredients are one text input each, from the shared
-editor macro, and the recipe is one step per line. Both are read back and handed to
-the same schema the JSON API validates, so a page edit can only store what an API
-edit could.
+editor macro, and the recipe is one step per line. Both are read back and validated
+through ``SavedMealUpdate``.
 """
 
 from typing import Literal

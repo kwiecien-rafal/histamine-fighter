@@ -9,10 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.enums import ApprovalStatus, MealType
 from app.llm.providers import Provider
 
-# Redundant aliases mark deliberate re-exports: AuthUser and the email bound moved
-# to schemas/auth.py when public login landed, but admin importers keep working.
+# The redundant alias marks a deliberate re-export: the email bound moved to
+# schemas/auth.py when public login landed, but admin importers keep working.
 from app.schemas.auth import MAX_EMAIL_CHARS as MAX_EMAIL_CHARS
-from app.schemas.auth import AuthUser as AuthUser
 from app.schemas.daily import DailyMealContent
 from app.schemas.meal import (
     MAX_DESCRIPTION_CHARS,
@@ -76,14 +75,6 @@ class ComposeSettingsUpdate(BaseModel):
 
     provider: Provider
     model: str | None = None
-
-
-class ComposeSettingsRead(BaseModel):
-    """The current composer setting plus the providers an admin may switch to."""
-
-    provider: str | None
-    model: str | None
-    available_providers: list[Provider]
 
 
 class AdminMealRead(BaseModel):

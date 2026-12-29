@@ -8,6 +8,7 @@ from structlog.testing import capture_logs
 from app.config import settings
 from app.dependencies import get_request_llm_config
 from app.llm.errors import ProviderNotAvailableError
+from app.llm.langchain_factory import build_chat_model
 from app.llm.request import RequestLLM
 from app.models.user import User
 from tests.fakes import FakeQuotaService, quota_exhausted
@@ -17,7 +18,7 @@ def _request(headers: dict[str, str], *, client_host: str = "203.0.113.7") -> Re
     scope = {
         "type": "http",
         "method": "POST",
-        "path": "/api/v1/meals/propose",
+        "path": "/probe",
         "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
         "query_string": b"",
         "client": (client_host, 1234),
@@ -125,17 +126,26 @@ async def test_shared_charge_is_deferred_and_raises_when_exhausted(
 # --- endpoint behavior --------------------------------------------------------------
 
 
+@pytest.fixture
+def probe_route(test_app: FastAPI) -> None:
+    """Mount a route that resolves the config and charges it, as every model call does."""
+
+    @test_app.post("/probe")
+    async def probe(resolved: RequestLLM = Depends(get_request_llm_config)) -> dict[str, str]:
+        build_chat_model(resolved.config, allow_server_key=not settings.public_deployment)
+        await resolved.charge()
+        return {"detail": "charged"}
+
+
+@pytest.mark.usefixtures("probe_route")
 async def test_anonymous_shared_lookup_is_401(client: AsyncClient) -> None:
-    resp = await client.post(
-        "/api/v1/meals/propose",
-        json={"dish": "spaghetti"},
-        headers={"X-LLM-Provider": "shared"},
-    )
+    resp = await client.post("/probe", headers={"X-LLM-Provider": "shared"})
 
     assert resp.status_code == 401
     assert "Sign in" in resp.json()["detail"]
 
 
+@pytest.mark.usefixtures("probe_route")
 async def test_quota_exhausted_shared_lookup_is_429_with_the_quota_body(
     user_client: AsyncClient,
     fake_quota: FakeQuotaService,
@@ -144,11 +154,7 @@ async def test_quota_exhausted_shared_lookup_is_429_with_the_quota_body(
     monkeypatch.setattr(settings, "openai_api_key", "sk-server")
     fake_quota.shared_error = quota_exhausted("user", limit=20)
 
-    resp = await user_client.post(
-        "/api/v1/meals/propose",
-        json={"dish": "spaghetti"},
-        headers={"X-LLM-Provider": "shared"},
-    )
+    resp = await user_client.post("/probe", headers={"X-LLM-Provider": "shared"})
 
     assert resp.status_code == 429
     body = resp.json()
@@ -158,16 +164,13 @@ async def test_quota_exhausted_shared_lookup_is_429_with_the_quota_body(
     assert body["quota"]["resets_at"]
 
 
+@pytest.mark.usefixtures("probe_route")
 async def test_shared_without_server_key_is_501_for_a_signed_in_user(
     user_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(settings, "openai_api_key", None)
 
-    resp = await user_client.post(
-        "/api/v1/meals/propose",
-        json={"dish": "spaghetti"},
-        headers={"X-LLM-Provider": "shared"},
-    )
+    resp = await user_client.post("/probe", headers={"X-LLM-Provider": "shared"})
 
     assert resp.status_code == 501
     assert "not configured" in resp.json()["detail"]
@@ -184,12 +187,12 @@ async def test_backstop_bills_a_route_that_forgot_to_charge(
     # calls charge(): the middleware tripwire must bill it anyway and log.
     monkeypatch.setattr(settings, "openai_api_key", "sk-server")
 
-    @test_app.post("/api/v1/forgetful")
+    @test_app.post("/forgetful")
     async def forgetful(resolved: RequestLLM = Depends(get_request_llm_config)) -> dict[str, str]:
         return {"detail": "model call happened, nobody charged"}
 
     with capture_logs() as logs:
-        resp = await user_client.post("/api/v1/forgetful", headers={"X-LLM-Provider": "shared"})
+        resp = await user_client.post("/forgetful", headers={"X-LLM-Provider": "shared"})
 
     assert resp.status_code == 200
     assert fake_quota.shared_charges == [(public_user.id, "127.0.0.1")]
@@ -203,23 +206,24 @@ async def test_waive_serves_a_cache_hit_free_without_tripping_the_backstop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A route that resolves the shared config but serves without a model call (a
-    # Learn cache hit) waives the charge: no quota is spent and the leak backstop
+    # lookup-cache hit) waives the charge: no quota is spent and the leak backstop
     # stays silent, unlike the forgot-to-charge case above.
     monkeypatch.setattr(settings, "openai_api_key", "sk-server")
 
-    @test_app.post("/api/v1/cached")
+    @test_app.post("/cached")
     async def cached(resolved: RequestLLM = Depends(get_request_llm_config)) -> dict[str, str]:
         resolved.waive()
         return {"detail": "served from cache, nothing to charge"}
 
     with capture_logs() as logs:
-        resp = await user_client.post("/api/v1/cached", headers={"X-LLM-Provider": "shared"})
+        resp = await user_client.post("/cached", headers={"X-LLM-Provider": "shared"})
 
     assert resp.status_code == 200
     assert fake_quota.shared_charges == []
     assert not any(log["event"] == "llm.shared_charge_leaked" for log in logs)
 
 
+@pytest.mark.usefixtures("probe_route")
 async def test_bare_openai_never_falls_back_to_the_server_key_on_public_deployment(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -229,11 +233,7 @@ async def test_bare_openai_never_falls_back_to_the_server_key_on_public_deployme
     monkeypatch.setattr(settings, "public_deployment", True)
     monkeypatch.setattr(settings, "openai_api_key", "sk-server")
 
-    resp = await client.post(
-        "/api/v1/meals/propose",
-        json={"dish": "spaghetti"},
-        headers={"X-LLM-Provider": "openai"},
-    )
+    resp = await client.post("/probe", headers={"X-LLM-Provider": "openai"})
 
     assert resp.status_code == 400
     assert "API key required" in resp.json()["detail"]

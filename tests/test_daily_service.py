@@ -169,6 +169,18 @@ async def test_revealed_board_usage_is_zero_when_unrecorded(session: AsyncSessio
     assert board.usage.calls == 0
 
 
+async def test_public_card_omits_unverified_ingredients(session: AsyncSession) -> None:
+    # Unverified ingredients are admin-review context, never shown on the public card.
+    row = await _add(session, meal_type=MealType.BREAKFAST)
+    row.content = {**row.content, "unverified_ingredients": ["mystery spice"]}
+    await session.flush()
+
+    board = await DailyService(session).board_for(_DAY, now=_AFTER)
+
+    assert board.status == "revealed"
+    assert "unverified_ingredients" not in board.meals[0].model_dump()
+
+
 async def test_board_ignores_other_dates(session: AsyncSession) -> None:
     await _add(session, meal_type=MealType.BREAKFAST, on=date(2026, 6, 15))
 

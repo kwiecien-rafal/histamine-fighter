@@ -29,17 +29,14 @@ class MealReviewService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_by_status(
-        self, status: ApprovalStatus, *, limit: int | None = None, offset: int = 0
-    ) -> list[CuratedMeal]:
-        """Return one page of meals in a review state, oldest first."""
+    async def list_by_status(self, status: ApprovalStatus) -> list[CuratedMeal]:
+        """Return the oldest meals in a review state, up to the default limit."""
         stmt = (
             select(CuratedMeal)
             .where(CuratedMeal.approval_status == status)
             .order_by(CuratedMeal.created_at.asc(), CuratedMeal.id.asc())
             .options(defer(CuratedMeal.embedding))
-            .limit(limit or self.default_limit)
-            .offset(offset)
+            .limit(self.default_limit)
         )
         return list((await self._session.execute(stmt)).scalars().all())
 

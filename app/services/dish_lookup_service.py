@@ -1,10 +1,9 @@
-"""Orchestration for the dish-lookup steps, shared by the API and the pages.
+"""Orchestration for the dish-lookup steps.
 
 The order of each step is a cost contract, not an implementation detail: the cache is
 read before the shared-tier allowance is charged, so a hit is free; the charge lands at
 the model-call boundary; and a write-back is gated on the tier that produced the answer.
-Holding that here rather than in a route is what stops the JSON API and the rendered
-pages from drifting apart on any of it.
+Holding that here rather than in a route keeps the pages free of any of it.
 """
 
 from app.agents.dish_lookup import DishLookupAgent

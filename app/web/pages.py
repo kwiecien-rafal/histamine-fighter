@@ -1,4 +1,4 @@
-"""The landing page, the two legal pages, and robots.txt."""
+"""The landing page, the Learn articles, the two legal pages, and robots.txt."""
 
 from datetime import UTC, datetime
 
@@ -23,6 +23,12 @@ async def home(
     now = datetime.now(UTC)
     board = await daily_service.board_for(now.date(), now=now)
     return templates.TemplateResponse(request, "home.html", {"board": board})
+
+
+@router.get("/learn", response_class=HTMLResponse, name="web.learn")
+async def learn(request: Request) -> HTMLResponse:
+    """The static articles about histamine."""
+    return templates.TemplateResponse(request, "learn.html", {})
 
 
 @router.get("/privacy", response_class=HTMLResponse, name="web.privacy")

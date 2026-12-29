@@ -1,6 +1,6 @@
 """Page tests for the landing and legal pages, plus the shell every page shares.
 
-These drive the same ASGI app as the API tests, so a page is asserted on its
+These drive the ASGI app, so a page is asserted on its
 rendered HTML: the status, the template's own heading, and the fields or figures
 the page promises. Markup is deliberately not asserted beyond that — restyling a
 page must not fail its test.
@@ -114,13 +114,18 @@ async def test_web_route_404_keeps_its_own_message(client: AsyncClient) -> None:
     assert "No board is available for that date." in response.text
 
 
-async def test_json_api_404_is_still_json(client: AsyncClient) -> None:
-    """The HTML error page must not leak into the API's error contract."""
-    response = await client.get("/api/v1/daily/meals/1999-01-01")
+async def test_admin_404_is_still_json(client: AsyncClient) -> None:
+    """The HTML error page must not leak into the admin routes' error contract."""
+    response = await client.get("/admin/nothing-here")
 
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/json")
-    assert response.json() == {"detail": "No board is available for that date."}
+    assert response.json() == {"detail": "Not Found"}
+
+
+async def test_the_public_json_api_is_gone(client: AsyncClient) -> None:
+    for path in ("/api/v1/meals", "/api/v1/daily/meals", "/api/v1/auth/me"):
+        assert (await client.get(path)).status_code == 404, path
 
 
 async def test_stylesheet_is_served_from_the_static_mount(client: AsyncClient) -> None:

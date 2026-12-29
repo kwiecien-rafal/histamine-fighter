@@ -1,24 +1,11 @@
 """Request and response schemas for the public auth flows (magic link, OAuth)."""
 
-from datetime import datetime
-
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
-
-from app.enums import Role
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 # Generous bound: just enough to reject absurd payloads.
 MAX_EMAIL_CHARS = 320
 
 MAGIC_CODE_LENGTH = 6
-
-
-class AuthUser(BaseModel):
-    """The signed-in user as the SPA sees it: enough to gate the UI, no token."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    email: str
-    role: Role
 
 
 class MagicLinkRequest(BaseModel):
@@ -47,11 +34,3 @@ class MagicLinkVerify(BaseModel):
         if by_token == by_code:
             raise ValueError("Provide either the link token, or an email and code.")
         return self
-
-
-class QuotaRead(BaseModel):
-    """The signed-in user's shared-tier allowance today."""
-
-    used: int
-    limit: int
-    resets_at: datetime

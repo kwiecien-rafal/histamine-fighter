@@ -47,7 +47,7 @@
       <p class="row">
         {% for provider in oauth_providers %}
           <a class="button"
-             href="{{ url_for('api.oauth_start', provider_name=provider).path }}">
+             href="{{ url_for('web.oauth_start', provider_name=provider).path }}">
             Continue with {{ ui.oauth_provider_label(provider) }}
           </a>
         {% endfor %}

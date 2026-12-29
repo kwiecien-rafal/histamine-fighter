@@ -1,11 +1,8 @@
-"""Public passwordless auth: magic link, Google/GitHub OAuth, session state, and
-account deletion.
+"""The Google and GitHub sign-in round trip.
 
-Possession of a verified email inbox is the whole credential, however it is
-proven: clicking a magic link, entering its 6-digit code, or an OAuth provider
-vouching for the address. Every path converges on the same account upsert and
-the same httpOnly cookie session the admin gate uses; ``role`` keeps the two
-worlds apart. Password login stays at ``/admin/auth`` and is admin-only.
+A provider vouching for an address counts the same as proving the inbox by magic
+link: both converge on the same account upsert and the same httpOnly cookie session.
+Both routes answer with redirects, so neither renders a page of its own.
 """
 
 import hashlib
@@ -17,7 +14,6 @@ import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.client_ip import client_ip, ip_bucket
@@ -25,24 +21,13 @@ from app.core.disposable_domains import is_disposable
 from app.core.logging import mask_email
 from app.core.ratelimit import auth_rate_limit, limiter
 from app.core.security import TokenError, create_purpose_token, decode_purpose_token
-from app.core.session_cookie import clear_session_cookie, mint_session
-from app.db.session import get_session
+from app.core.session_cookie import mint_session
 from app.dependencies import (
-    get_auth_service,
-    get_current_user,
     get_http_client,
     get_quota_service,
     get_user_service,
 )
 from app.enums import Role
-from app.models.user import User
-from app.schemas.auth import AuthUser, MagicLinkRequest, MagicLinkVerify, QuotaRead
-from app.services.auth_service import (
-    AuthService,
-    DisposableEmailRefused,
-    InvalidSignInAttempt,
-    SelfServeDeletionRefused,
-)
 from app.services.oauth_service import (
     PROVIDERS,
     OAuthError,
@@ -56,7 +41,7 @@ from app.services.user_service import UserService
 
 log = structlog.get_logger(__name__)
 
-router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+router = APIRouter(prefix="/login/oauth")
 
 OAUTH_STATE_PURPOSE = "oauth_state"
 OAUTH_STATE_TTL = timedelta(minutes=10)
@@ -65,52 +50,6 @@ OAUTH_STATE_TTL = timedelta(minutes=10)
 def _state_cookie_name(provider: OAuthProvider) -> str:
     """One state cookie per provider, so one tab's attempt cannot clobber another's."""
     return f"hf_oauth_{provider.name}"
-
-
-# One 200 body for every magic-link request, whatever happened server-side, so
-# the response cannot be used to probe the blocklist or the send outcome.
-_MAGIC_REQUEST_ACCEPTED = {"detail": "If the address is usable, a sign-in email is on its way."}
-
-
-def _invalid_login() -> HTTPException:
-    """The single 401 for any unusable magic link or code."""
-    return HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="That sign-in link or code is invalid or has expired. Request a new one.",
-    )
-
-
-@router.post("/magic/request")
-@limiter.limit(auth_rate_limit)
-async def request_magic_link(
-    request: Request,
-    payload: MagicLinkRequest,
-    auth: AuthService = Depends(get_auth_service),
-) -> dict[str, str]:
-    """Send a sign-in email carrying a single-use link and its 6-digit code."""
-    try:
-        await auth.request_magic_link(payload, ip=client_ip(request))
-    except DisposableEmailRefused as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return _MAGIC_REQUEST_ACCEPTED
-
-
-@router.post("/magic/verify")
-@limiter.limit(auth_rate_limit)
-async def verify_magic_link(
-    request: Request,
-    response: Response,
-    payload: MagicLinkVerify,
-    auth: AuthService = Depends(get_auth_service),
-) -> AuthUser:
-    """Redeem a link token or an email + code, and open the session."""
-    try:
-        user = await auth.redeem_magic_link(payload, ip=client_ip(request))
-    except InvalidSignInAttempt as exc:
-        raise _invalid_login() from exc
-    mint_session(response, user)
-    response.headers["Cache-Control"] = "no-store"
-    return AuthUser.model_validate(user)
 
 
 def _oauth_provider_or_404(name: str) -> OAuthProvider:
@@ -124,14 +63,14 @@ def _oauth_provider_or_404(name: str) -> OAuthProvider:
 
 def _oauth_redirect_uri(provider: OAuthProvider) -> str:
     """The callback URL registered at the provider."""
-    return f"{settings.app_base_url}/api/v1/auth/oauth/{provider.name}/callback"
+    return f"{settings.app_base_url}/login/oauth/{provider.name}/callback"
 
 
 def _clear_oauth_state_cookie(response: Response, provider: OAuthProvider) -> None:
     """Expire the OAuth state cookie, mirroring the attributes it was set with."""
     response.delete_cookie(
         key=_state_cookie_name(provider),
-        path="/api/v1/auth/oauth",
+        path="/login/oauth",
         secure=settings.cookie_secure,
         samesite="lax",
     )
@@ -146,7 +85,7 @@ def _login_error_redirect(reason: str, provider: OAuthProvider) -> RedirectRespo
     return response
 
 
-@router.get("/oauth/{provider_name}/start", name="api.oauth_start")
+@router.get("/{provider_name}/start", name="web.oauth_start")
 @limiter.limit(auth_rate_limit)
 async def oauth_start(request: Request, provider_name: str) -> RedirectResponse:
     """Send the browser to the provider's consent screen."""
@@ -187,13 +126,13 @@ async def oauth_start(request: Request, provider_name: str) -> RedirectResponse:
         httponly=True,
         secure=settings.cookie_secure,
         samesite="lax",
-        path="/api/v1/auth/oauth",
+        path="/login/oauth",
         max_age=int(OAUTH_STATE_TTL.total_seconds()),
     )
     return response
 
 
-@router.get("/oauth/{provider_name}/callback")
+@router.get("/{provider_name}/callback")
 @limiter.limit(auth_rate_limit)
 async def oauth_callback(
     request: Request,
@@ -257,7 +196,7 @@ async def oauth_callback(
     mint_session(response, user)
     _clear_oauth_state_cookie(response, provider)
     # This redirect plants the session cookie, so keep it out of any shared cache,
-    # matching the JSON login paths.
+    # matching the admin login.
     response.headers["Cache-Control"] = "no-store"
     log.info("auth.login.oauth", provider=provider.name, user_id=str(user.id), client=ip)
     return response
@@ -276,56 +215,3 @@ def _consume_state_cookie(request: Request, provider: OAuthProvider) -> tuple[st
     if len(parts) != 3:
         return None
     return parts[0], parts[1], parts[2]
-
-
-@router.get("/me")
-async def me(response: Response, user: User = Depends(get_current_user)) -> AuthUser:
-    """Return the signed-in user, or 401; how the SPA bootstraps session state."""
-    response.headers["Cache-Control"] = "no-store"
-    return AuthUser.model_validate(user)
-
-
-@router.get("/me/quota")
-async def my_quota(
-    response: Response,
-    user: User = Depends(get_current_user),
-    quota: QuotaService = Depends(get_quota_service),
-    session: AsyncSession = Depends(get_session),
-) -> QuotaRead:
-    """The user's shared-tier allowance today, for the settings UI."""
-    response.headers["Cache-Control"] = "no-store"
-    status_ = await quota.read_status(user.id, session)
-    return QuotaRead(used=status_.used, limit=status_.limit, resets_at=status_.resets_at)
-
-
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(response: Response) -> None:
-    """Delete the session cookie. Idempotent, so it is safe without a session."""
-    clear_session_cookie(response)
-
-
-@router.post("/logout/all", status_code=status.HTTP_204_NO_CONTENT)
-@limiter.limit(auth_rate_limit)
-async def logout_all(
-    request: Request,
-    response: Response,
-    user: User = Depends(get_current_user),
-    user_service: UserService = Depends(get_user_service),
-) -> None:
-    """Sign out everywhere: revoke every outstanding session for the account."""
-    await user_service.revoke_sessions(user)
-    clear_session_cookie(response)
-
-
-@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_me(
-    response: Response,
-    user: User = Depends(get_current_user),
-    auth: AuthService = Depends(get_auth_service),
-) -> None:
-    """Erase the account (GDPR): the user row, everything hanging off it, then the cookie."""
-    try:
-        await auth.erase_account(user)
-    except SelfServeDeletionRefused as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
-    clear_session_cookie(response)

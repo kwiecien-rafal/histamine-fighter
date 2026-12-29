@@ -1,8 +1,8 @@
 """Tests for the operator-set composer settings: defaults, upsert, and cron defense.
 
 The service get/update run on the rolled-back test session. The cron crash-defense
-cases drive the real ``compose_all``/``generate`` flow with a no-DB session stand-in,
-so they prove the unresolvable-setting path exits non-zero without touching Postgres
+case drives the real ``generate`` flow with a no-DB session stand-in,
+so it proves the unresolvable-setting path exits non-zero without touching Postgres
 or the embedder.
 """
 
@@ -14,7 +14,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
-import app.scripts.compose_meals as compose_meals
 import app.scripts.generate_daily_meals as generate_daily_meals
 from app.config import settings
 from app.enums import MealType
@@ -65,7 +64,7 @@ class _NoRowResult:
 
 
 class _NoDBSession:
-    """A session stand-in for the cron entry points that never reaches Postgres."""
+    """A session stand-in for the cron entry point that never reaches Postgres."""
 
     async def __aenter__(self) -> "_NoDBSession":
         return self
@@ -82,19 +81,8 @@ def _unresolvable_composer(monkeypatch: pytest.MonkeyPatch) -> None:
     """Point the composer at openai with no key, so building the agent raises."""
     monkeypatch.setattr(settings, "llm_provider", "openai")
     monkeypatch.setattr(settings, "openai_api_key", None)
-    for module in (compose_meals, generate_daily_meals):
-        monkeypatch.setattr(module, "SessionLocal", lambda: _NoDBSession())
-        monkeypatch.setattr(module, "get_embedder", lambda: object())
-
-
-def test_compose_all_exits_nonzero_on_an_unresolvable_setting(
-    _unresolvable_composer: None,
-) -> None:
-    with capture_logs() as logs:
-        with pytest.raises(SystemExit):
-            asyncio.run(compose_meals.compose_all())
-
-    assert any(entry["event"] == "compose.settings.invalid" for entry in logs)
+    monkeypatch.setattr(generate_daily_meals, "SessionLocal", lambda: _NoDBSession())
+    monkeypatch.setattr(generate_daily_meals, "get_embedder", lambda: object())
 
 
 def test_generate_exits_nonzero_on_an_unresolvable_setting(
