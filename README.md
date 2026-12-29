@@ -48,10 +48,10 @@ Requires Docker and [uv](https://docs.astral.sh/uv/).
 Install [`just`](https://github.com/casey/just), a small cross-platform command runner (`winget install Casey.Just`, `brew install just`, or `cargo install just`). Then, from a fresh clone:
 
 ```bash
-just bootstrap
+just dev
 ```
 
-That copies `.env`, starts Postgres and waits for it to be healthy, applies migrations, seeds the factual data, then builds and starts the app. Open http://localhost:8000.
+That copies `.env`, starts Postgres and waits for it to be healthy, applies migrations, seeds the factual data, then builds and starts the app and follows its logs. Open http://localhost:8000.
 
 Run `just` to list every recipe.
 

@@ -81,4 +81,4 @@ fmt:
 # DESTRUCTIVE: destroy the database volume and rebuild everything
 reset:
     docker compose down -v
-    just bootstrap
+    just dev
