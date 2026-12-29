@@ -2,7 +2,7 @@
 
 Three tiers, all keyed by the canonical dish key. The invariant the assessment
 and rewrite tiers hold: cached content is always the output of an operator-trusted model
-(the routes only store shared-tier responses on public deployments), and it is
+(nothing is stored on public deployments, where visitors bring the model), and it is
 served only when the curated index it was grounded in is provably unchanged.
 That proof is the grounding fingerprint — a hash over every index reading and
 substitute option the assessment could have drawn on, recomputed from the live

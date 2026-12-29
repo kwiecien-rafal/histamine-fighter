@@ -23,7 +23,7 @@ from app.config import settings
 from app.core.client_ip import client_ip
 from app.core.ratelimit import auth_rate_limit, limiter
 from app.core.security import create_access_token
-from app.core.session_cookie import set_session_cookie
+from app.core.session_cookie import clear_session_cookie, set_session_cookie
 from app.db.session import get_session
 from app.dependencies import (
     get_current_user_optional,
@@ -171,7 +171,7 @@ async def panel(
 ) -> HTMLResponse:
     """The whole panel: the curated pool, one review state at a time."""
     if user is None or user.role is not Role.ADMIN:
-        return _sign_in_page(request)
+        return _sign_in_page(request, user=user)
     curated_state = _review_state(review_state)
     rows = await review.list_by_status(curated_state)
     return _private(
@@ -194,7 +194,7 @@ async def sign_in(
     password: str = Form(),
     user_service: UserService = Depends(get_user_service),
 ) -> Response:
-    """Exchange an admin's password for the session cookie the whole site already uses."""
+    """Exchange an admin's password for the panel's session cookie."""
     email = email.strip()
     try:
         payload = AdminLoginRequest(email=email, password=password)
@@ -218,6 +218,14 @@ async def sign_in(
             request, email=email, error="Too many attempts. Wait a minute, then try again."
         )
     return signed_in
+
+
+@router.post("/logout", name="web.logout")
+async def logout() -> RedirectResponse:
+    """Sign out of this browser. Idempotent, so it is safe without a session."""
+    response = RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+    clear_session_cookie(response)
+    return response
 
 
 @limiter.limit(auth_rate_limit)
@@ -335,13 +343,20 @@ async def moderate_meal(
     return _back_to_pool(review_state=_review_state(review_state))
 
 
-def _sign_in_page(request: Request, *, email: str = "", error: str | None = None) -> HTMLResponse:
+def _sign_in_page(
+    request: Request,
+    *,
+    user: User | None = None,
+    email: str = "",
+    error: str | None = None,
+) -> HTMLResponse:
     """The password form, or the note that this account has no admin access."""
     return _private(
         templates.TemplateResponse(
             request,
             "admin_login.html",
             {
+                "user": user,
                 "email": email,
                 "error": error,
                 "max_email_chars": MAX_EMAIL_CHARS,

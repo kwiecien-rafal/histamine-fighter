@@ -381,9 +381,9 @@ class CautionedIngredient(BaseModel):
 
 
 class LookupRecipeRequest(BaseModel):
-    """Recipe request for an assessed dish the user has not saved.
+    """Recipe request for an assessed dish.
 
-    Client-asserted like a lookup save: the fields only shape the recipe text,
+    Client-asserted: the fields only shape the recipe text,
     and the agent still scans the drafted steps against the live index. The
     advisories are the assessment's own depends-level notes echoed back, so the
     steps can honour guidance like "fresh only".

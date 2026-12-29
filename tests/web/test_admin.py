@@ -174,6 +174,25 @@ async def test_a_non_admin_account_cannot_sign_in_here(
     assert "Incorrect email or password." in response.text
 
 
+async def test_signing_out_ends_the_session(client: AsyncClient, admin_user: User) -> None:
+    """Driven through the real sign-in so the cookie under test is the server's own."""
+    await client.post("/admin/login", data={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+    assert "Curated pool" in (await client.get("/admin")).text
+
+    response = await client.post("/admin/logout")
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    assert 'action="/admin/login"' in (await client.get("/admin")).text
+
+
+async def test_signing_out_without_a_session_is_harmless(client: AsyncClient) -> None:
+    response = await client.post("/admin/logout")
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
 # --- the curated pool -------------------------------------------------------------
 
 

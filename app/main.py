@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import httpx
 import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.exception_handlers import http_exception_handler
@@ -17,21 +16,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
 from app.core.client_ip import warn_if_unproxied
-from app.core.disposable_domains import warm_blocklist
 from app.core.logging import configure_logging
 from app.core.ratelimit import limiter
-from app.core.turnstile import TurnstileError
 from app.db.engine import engine
-from app.dependencies import stashed_request_llm
 from app.embeddings import warm_up_embedder
-from app.llm.errors import (
-    LLMConfigError,
-    LLMInvocationError,
-    LLMRejectedError,
-    ProviderNotAvailableError,
-)
-from app.services.email_service import EmailDeliveryError
-from app.services.quota_service import QuotaExceededError
+from app.llm.errors import LLMConfigError, LLMInvocationError, LLMRejectedError
 from app.web import router as web_router
 from app.web.deps import STATIC_DIR, templates
 
@@ -75,12 +64,6 @@ async def _not_found_page(request: Request, exc: Exception) -> Response:
 
 def _warn_on_risky_deployment() -> None:
     """Surface production settings that silently weaken the public hardening."""
-    if settings.public_deployment and settings.turnstile_secret_key is None:
-        logger.warning(
-            "startup.turnstile_unconfigured",
-            hint="TURNSTILE_SECRET_KEY is unset on a public deployment; the "
-            "magic-link form has no bot gate beyond the per-IP daily send cap.",
-        )
     if settings.is_production and not settings.public_deployment:
         logger.warning(
             "startup.production_without_public_deployment",
@@ -113,12 +96,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise
     embedder = await asyncio.to_thread(warm_up_embedder)
     logger.info("startup.embedder_ready", model=embedder.model_name)
-    warm_blocklist()
     _warn_on_risky_deployment()
-    app.state.http_client = httpx.AsyncClient(timeout=10)
     logger.info("startup.complete")
     yield
-    await app.state.http_client.aclose()
     await engine.dispose()
     logger.info("shutdown.complete")
 
@@ -127,39 +107,10 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Histamine Fighter", debug=settings.debug, lifespan=lifespan)
 
     app.add_exception_handler(LLMConfigError, _domain_error_handler(400))
-    app.add_exception_handler(ProviderNotAvailableError, _domain_error_handler(501))
     app.add_exception_handler(LLMRejectedError, _domain_error_handler(400))
     app.add_exception_handler(LLMInvocationError, _domain_error_handler(502))
 
-    app.add_exception_handler(TurnstileError, _domain_error_handler(400))
-    app.add_exception_handler(EmailDeliveryError, _domain_error_handler(502))
     app.add_exception_handler(StarletteHTTPException, _not_found_page)
-
-    async def _quota_exceeded(request: Request, exc: Exception) -> JSONResponse:
-        """429 for an exhausted daily quota."""
-        if not isinstance(exc, QuotaExceededError):
-            raise exc
-        if exc.scope == "signup_ip":
-            detail = "Too many new accounts from this network today. Try again tomorrow."
-        else:
-            detail = (
-                "Daily free-tier limit reached. Bring your own key in Settings, "
-                "or come back tomorrow."
-            )
-        return JSONResponse(
-            status_code=429,
-            content={
-                "detail": detail,
-                "quota": {
-                    "scope": exc.scope,
-                    "used": exc.used,
-                    "limit": exc.limit,
-                    "resets_at": exc.resets_at.isoformat(),
-                },
-            },
-        )
-
-    app.add_exception_handler(QuotaExceededError, _quota_exceeded)
 
     app.state.limiter = limiter
 
@@ -168,21 +119,6 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=429, content={"detail": f"Rate limit exceeded: {detail}"})
 
     app.add_exception_handler(RateLimitExceeded, _rate_limited)
-
-    @app.middleware("http")
-    async def settle_leaked_shared_charge(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        """Tripwire for a route that ran the shared tier but never charged it."""
-        response = await call_next(request)
-        resolved = stashed_request_llm(request)
-        if resolved is not None and resolved.pending and response.status_code < 400:
-            logger.error("llm.shared_charge_leaked", path=request.url.path)
-            try:
-                await resolved.charge()
-            except QuotaExceededError:
-                pass
-        return response
 
     @app.middleware("http")
     async def enforce_origin(
@@ -207,11 +143,6 @@ def create_app() -> FastAPI:
         """Attach baseline hardening headers to every response."""
         response = await call_next(request)
         response.headers.update(_SECURITY_HEADERS)
-        # Every page renders the signed-in account into its masthead, so a shared
-        # cache must key on the session cookie rather than serve one visitor's
-        # shell to another.
-        if response.headers.get("content-type", "").startswith("text/html"):
-            response.headers.setdefault("Vary", "Cookie")
         if settings.public_deployment:
             response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
         return response

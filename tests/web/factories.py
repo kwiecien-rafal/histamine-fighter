@@ -5,13 +5,12 @@ and a caution note render differently from their absence.
 """
 
 from datetime import datetime
-from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.embeddings import EMBEDDING_DIM
-from app.enums import ApprovalStatus, MealType, SafetyLevel, SavedMealTag, SaveSource
-from app.models import CuratedMeal, SavedMeal
+from app.enums import ApprovalStatus, MealType
+from app.models import CuratedMeal
 
 ZERO_VECTOR = [0.0] * EMBEDDING_DIM
 
@@ -45,35 +44,3 @@ async def add_curated_meal(
     session.add(meal)
     await session.flush()
     return meal
-
-
-async def add_saved_meal(
-    session: AsyncSession,
-    *,
-    user_id: UUID,
-    source: SaveSource = SaveSource.LOOKUP,
-    source_key: str | None = None,
-    name: str = "Spaghetti with herb sauce",
-    meal_type: MealType | None = None,
-    verdict: SafetyLevel | None = SafetyLevel.DEPENDS,
-    recipe: list[str] | None = None,
-    tags: list[str] | None = None,
-) -> SavedMeal:
-    """One copy on a user's shelf, a dish-check save unless told otherwise."""
-    row = SavedMeal(
-        user_id=user_id,
-        source=source,
-        source_key=source_key or str(uuid4()),
-        meal_type=meal_type,
-        name=name,
-        description="courgette ribbons standing in for the pasta",
-        ingredients=[{"name": "courgette", "category": "vegetable"}],
-        recipe=recipe,
-        tags=tags if tags is not None else [SavedMealTag.DISH_CHECK.value],
-        cautioned_ingredients=[],
-        model="fake/test",
-        verdict=verdict,
-    )
-    session.add(row)
-    await session.flush()
-    return row

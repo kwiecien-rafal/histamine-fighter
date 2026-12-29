@@ -1,11 +1,11 @@
 """ORM models for the dish-lookup caches.
 
 Three tiers, all keyed by the canonical dish key (``lookup_source_key``). Writes
-are gated to operator-trusted models at the route (shared tier on public
-deployments); the human confirm step reviews a cached proposal anyway, and a
-cached assessment or rewrite is only served while its grounding fingerprint still
-matches the live index. The stored ``model`` keeps the transparency badge truthful
-on a hit. TTLs are garbage collection, not correctness.
+are gated to operator-trusted models, so a public deployment stores nothing; the
+human confirm step reviews a cached proposal anyway, and a cached assessment or
+rewrite is only served while its grounding fingerprint still matches the live
+index. The stored ``model`` keeps the transparency badge truthful on a hit. TTLs
+are garbage collection, not correctness.
 
 The rewrite tier holds the one outcome that cost model calls. The other three —
 a dish with nothing to replace, a dish whose core cannot be replaced, and a run

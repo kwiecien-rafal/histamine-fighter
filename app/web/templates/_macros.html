@@ -7,8 +7,6 @@
 
 {% set MEAL_TYPE_LABELS = {"breakfast": "Breakfast", "lunch": "Lunch", "dinner": "Dinner", "snack": "Snack"} %}
 
-{% set OAUTH_PROVIDER_LABELS = {"google": "Google", "github": "GitHub"} %}
-
 {% set SAFETY_LABELS = {
   "safe": {
     "label": "Safe",
@@ -22,20 +20,6 @@
     "label": "Avoid",
     "tone": "badge--danger"
   }
-} %}
-
-{% set SAVED_TAG_LABELS = {
-  "breakfast": "Breakfast",
-  "lunch": "Lunch",
-  "dinner": "Dinner",
-  "snack": "Snack",
-  "dish_check": "From a dish check",
-  "pink": "Pink",
-  "red": "Red",
-  "green": "Green",
-  "blue": "Blue",
-  "yellow": "Yellow",
-  "orange": "Orange"
 } %}
 
 {% set ADAPTATION_LABELS = {"swap": "swap it", "omit": "leave it out", "no_safe_swap": "no safe swap"} %}
@@ -110,17 +94,6 @@
 {%- endmacro %}
 
 
-{# Providers are stable lowercase keys on the wire; only the sign-in button is branded. #}
-{% macro oauth_provider_label(value) -%}
-  {{ OAUTH_PROVIDER_LABELS.get(value, value) }}
-{%- endmacro %}
-
-
-{% macro saved_tag_label(value) -%}
-  {{ SAVED_TAG_LABELS.get(value, value) }}
-{%- endmacro %}
-
-
 {% macro adaptation_label(value) -%}
   {{ ADAPTATION_LABELS.get(value, value) }}
 {%- endmacro %}
@@ -156,44 +129,6 @@
 {%- endmacro %}
 
 
-{# The dish-level verdict a lookup save was assessed at. Pool meals carry none. #}
-{% macro verdict_badge(value) -%}
-  {% set display = SAFETY_LABELS.get(value) %}
-  {% if display %}
-    <span class="badge {{ display.tone }}">{{ display.label }}</span>
-  {% endif %}
-{%- endmacro %}
-
-
-{#
-  Save, or unsave, one meal from a public page. The signed-out visitor is offered the
-  feature rather than shown nothing. ``back_url`` is where the write returns to, so a
-  save never moves the visitor off the page they were reading.
-#}
-{% macro save_control(user, source, source_id, save_id, back_url) -%}
-  {% if not user %}
-    <a class="button" href="{{ url_for('web.login').path }}">Sign in to save</a>
-  {% elif save_id %}
-    <span class="row">
-      <a class="button"
-         href="{{ url_for('web.saved_meal', save_id=save_id).path }}">Open your saved copy</a>
-      <form method="post"
-            action="{{ url_for('web.saved_meal_delete', save_id=save_id).path }}">
-        <input type="hidden" name="back_url" value="{{ back_url }}" />
-        <button class="button" type="submit">Remove</button>
-      </form>
-    </span>
-  {% else %}
-    <form method="post" action="{{ url_for('web.profile_save').path }}">
-      <input type="hidden" name="source" value="{{ source }}" />
-      <input type="hidden" name="source_id" value="{{ source_id }}" />
-      <input type="hidden" name="back_url" value="{{ back_url }}" />
-      <button class="button" type="submit">Save this meal</button>
-    </form>
-  {% endif %}
-{%- endmacro %}
-
-
 {# A top-bar link, marked current on its own page and on anything nested under it. #}
 {% macro nav_link(request, href, label) -%}
   {% set path = request.url.path %}
@@ -221,13 +156,9 @@
 {%- endmacro %}
 
 
-{# Provenance for an AI output: the producing model, or the hand-authored sentinel. #}
+{# Provenance for an AI output: the producing model. #}
 {% macro attribution(model) -%}
-  {% if model == MANUAL_MODEL %}
-    <span class="badge" title="Written by an admin rather than by a model.">Curated by admin</span>
-  {% else %}
-    <span class="small muted">Composed by <span class="badge">{{ model }}</span></span>
-  {% endif %}
+  <span class="small muted">Composed by <span class="badge">{{ model }}</span></span>
 {%- endmacro %}
 
 
@@ -409,8 +340,7 @@
 {%- endmacro %}
 
 
-{# The ingredient editor, shared by the dish lookup, a saved copy, and the admin meal
-   form. One text input per ingredient, because a textarea makes a person responsible
+{# The ingredient editor, shared by the dish lookup and the admin meal form. One text input per ingredient, because a textarea makes a person responsible
    for a format, and a format is a thing to get wrong.
 
    Categories are deliberately absent from the markup: they are an index-matching hint,

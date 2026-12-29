@@ -1,6 +1,6 @@
 """The recipe agent: preparation steps for a meal whose ingredients are settled.
 
-Called on demand for a saved meal that has no recipe yet. The ingredient list
+Called on demand for a checked dish. The ingredient list
 was assessed (and possibly user-edited) before this agent runs, so the prompt
 forbids adding ingredients: an addition would bypass the index check that made
 the list trustworthy. The prompt is not trusted to hold, though: code scans the

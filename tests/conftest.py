@@ -26,16 +26,12 @@ from app.core.ratelimit import limiter
 from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.session import get_session
-from app.dependencies import (
-    get_http_client,
-    get_meal_service,
-    get_quota_service,
-)
+from app.dependencies import get_meal_service
 from app.enums import Role
 from app.main import create_app
 from app.models.user import User
 from app.services.meal_service import MealService
-from tests.fakes import FakeEmbedder, FakeQuotaService, refusing_http_client
+from tests.fakes import FakeEmbedder
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "supersecret"
@@ -96,32 +92,14 @@ async def session(_database_schema: None) -> AsyncIterator[AsyncSession]:
         await engine.dispose()
 
 
-@pytest.fixture(autouse=True)
-def _offline_auth_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin every third-party sign-in credential to unconfigured."""
-    monkeypatch.setattr(settings, "resend_api_key", None)
-    monkeypatch.setattr(settings, "turnstile_secret_key", None)
-    monkeypatch.setattr(settings, "turnstile_site_key", None)
-    monkeypatch.setattr(settings, "google_client_id", None)
-    monkeypatch.setattr(settings, "google_client_secret", None)
-    monkeypatch.setattr(settings, "github_client_id", None)
-    monkeypatch.setattr(settings, "github_client_secret", None)
-
-
 @pytest.fixture
 def fake_embedder() -> FakeEmbedder:
     """A deterministic, offline embedder so retrieval tests skip the model."""
     return FakeEmbedder()
 
 
-@pytest.fixture
-def fake_quota() -> FakeQuotaService:
-    """The in-memory quota double the test app runs on."""
-    return FakeQuotaService()
-
-
 @pytest_asyncio.fixture
-async def test_app(session: AsyncSession, fake_quota: FakeQuotaService) -> AsyncIterator[FastAPI]:
+async def test_app(session: AsyncSession) -> AsyncIterator[FastAPI]:
     """The app wired to the test transaction and offline test doubles."""
     app = create_app()
 
@@ -135,10 +113,6 @@ async def test_app(session: AsyncSession, fake_quota: FakeQuotaService) -> Async
     # The real embedder would download a model on first use; tests retrieve
     # through the deterministic fake instead.
     app.dependency_overrides[get_meal_service] = _use_fake_meal_service
-    app.dependency_overrides[get_quota_service] = lambda: fake_quota
-    # Nothing in the suite may reach the network; OAuth tests override this with
-    # a scripted transport.
-    app.dependency_overrides[get_http_client] = refusing_http_client
     # The limiter is process-wide and counts by client IP, which is the same for
     # every test request; disabled here so unrelated tests cannot trip it. The
     # rate-limit tests re-enable it explicitly.
@@ -182,7 +156,7 @@ async def authenticated_client(client: AsyncClient, admin_user: User) -> AsyncCl
 
 @pytest_asyncio.fixture
 async def public_user(session: AsyncSession) -> User:
-    """An active passwordless public account on the test transaction."""
+    """An active passwordless non-admin account on the test transaction."""
     user = User(email=PUBLIC_EMAIL, password_hash=None, role=Role.USER)
     session.add(user)
     await session.flush()
@@ -191,7 +165,7 @@ async def public_user(session: AsyncSession) -> User:
 
 @pytest_asyncio.fixture
 async def user_client(client: AsyncClient, public_user: User) -> AsyncClient:
-    """A client carrying a valid public-user session cookie."""
+    """A client carrying a valid non-admin session cookie."""
     token = create_access_token(str(public_user.id), token_version=public_user.token_version)
     client.cookies.set(settings.session_cookie_name, token)
     return client

@@ -5,9 +5,6 @@ from app.models.lookup_cache import (
     LookupProposalCache,
     LookupRewriteCache,
 )
-from app.models.magic_link_token import MagicLinkToken
-from app.models.saved_meal import SavedMeal
-from app.models.usage_counter import UsageCounter
 from app.models.user import User
 
 __all__ = [
@@ -16,8 +13,5 @@ __all__ = [
     "LookupAssessmentCache",
     "LookupProposalCache",
     "LookupRewriteCache",
-    "SavedMeal",
-    "MagicLinkToken",
-    "UsageCounter",
     "User",
 ]

@@ -10,8 +10,6 @@ from uuid import uuid4
 
 from httpx import AsyncClient
 
-from app.config import settings
-
 
 async def test_home_renders_without_any_data(client: AsyncClient) -> None:
     response = await client.get("/")
@@ -30,13 +28,6 @@ async def test_home_offers_both_weapons(client: AsyncClient) -> None:
         assert f'href="{path}"' in response.text, path
     assert 'alt="Check a dish"' in response.text
     assert "/static/images/weapon-check-a-dish.png" in response.text
-
-
-async def test_home_promises_the_quota_the_shared_tier_enforces(client: AsyncClient) -> None:
-    response = await client.get("/")
-
-    assert response.status_code == 200
-    assert f"sign in for {settings.shared_user_daily_limit} free checks a day" in response.text
 
 
 async def test_privacy_page_renders(client: AsyncClient) -> None:
@@ -63,6 +54,11 @@ async def test_every_page_carries_the_shell(client: AsyncClient) -> None:
         assert response.status_code == 200, path
         assert "not medical advice" in response.text, path
         assert 'href="/meals"' in response.text, path
+
+
+async def test_the_account_pages_are_gone(client: AsyncClient) -> None:
+    for path in ("/login", "/account", "/profile"):
+        assert (await client.get(path)).status_code == 404, path
 
 
 async def test_unrouted_path_renders_an_html_not_found(client: AsyncClient) -> None:

@@ -1,4 +1,4 @@
-"""Tests for the dish-lookup orchestration: caching, charging, and the cache-write gate.
+"""Tests for the dish-lookup orchestration: caching and the cache-write gate.
 
 The agent and the cache are both stubbed, so no database and no LLM: what is asserted
 is the order of the steps, which is a cost contract.
@@ -16,8 +16,6 @@ from app.enums import (
     RewriteOutcome,
     SafetyLevel,
 )
-from app.llm.config import LLMRequestConfig
-from app.llm.request import RequestLLM
 from app.schemas.meal import (
     Adaptation,
     AdaptedDish,
@@ -170,15 +168,6 @@ class _RecordingCache(_MissLookupCache):
         self.stored.append("rewrite")
 
 
-def _probe_llm(charges: list[str], *, shared: bool = True) -> RequestLLM:
-    """A resolved config whose charge is observable, for hit/gate assertions."""
-
-    async def _charge() -> None:
-        charges.append("charged")
-
-    return RequestLLM(config=LLMRequestConfig(), shared=shared, _charge=_charge)
-
-
 def _service(cache: _MissLookupCache | None = None) -> DishLookupService:
     """The service over a stub cache, which misses everything by default."""
     return DishLookupService(cache or _MissLookupCache())  # type: ignore[arg-type]
@@ -203,7 +192,7 @@ def _assessment_hit() -> DishAssessmentResponse:
     )
 
 
-async def test_propose_serves_a_cache_hit_uncharged() -> None:
+async def test_propose_serves_a_cache_hit() -> None:
     hit = IngredientProposalResponse(
         dish="pasta",
         ingredients=[ProposedIngredient(name="beef", category="fresh meat")],
@@ -216,22 +205,15 @@ async def test_propose_serves_a_cache_hit_uncharged() -> None:
         async def get_proposal(self, dish: str) -> IngredientProposalResponse:  # type: ignore[override]
             return hit
 
-    charges: list[str] = []
-    resolved = _probe_llm(charges)
-
     response = await _service(_HitCache()).propose(
         DishLookupRequest(dish="pasta"),
         agent=_StubAgent(),  # type: ignore[arg-type]
-        resolved=resolved,
     )
 
     assert response is hit
-    assert charges == []
-    # Waived, so the leak backstop stays quiet.
-    assert resolved.pending is False
 
 
-async def test_assess_serves_a_cache_hit_uncharged() -> None:
+async def test_assess_serves_a_cache_hit() -> None:
     hit = _assessment_hit()
 
     class _HitCache(_MissLookupCache):
@@ -240,30 +222,23 @@ async def test_assess_serves_a_cache_hit_uncharged() -> None:
         ) -> DishAssessmentResponse:
             return hit
 
-    charges: list[str] = []
-    resolved = _probe_llm(charges)
-
     response = await _service(_HitCache()).assess(
         DishAssessmentRequest(dish="pasta", ingredients=PASTA),
         agent=_StubAgent(),  # type: ignore[arg-type]
-        resolved=resolved,
     )
 
     assert response is hit
-    assert charges == []
-    assert resolved.pending is False
 
 
 @pytest.mark.parametrize(
-    ("public", "shared", "trusted"),
+    ("public", "trusted"),
     [
-        (True, True, True),  # shared tier writes everywhere
-        (True, False, False),  # BYO must not write shared state on a public deployment
-        (False, False, True),  # self-hosted: one trust domain
+        (True, False),  # BYO must not write shared state on a public deployment
+        (False, True),  # self-hosted: one trust domain
     ],
 )
 async def test_cache_writes_are_gated_to_trusted_models(
-    monkeypatch: pytest.MonkeyPatch, public: bool, shared: bool, trusted: bool
+    monkeypatch: pytest.MonkeyPatch, public: bool, trusted: bool
 ) -> None:
     # The gate matters most for the rewrite: a cached one is a dish every later
     # visitor is told to cook.
@@ -271,59 +246,36 @@ async def test_cache_writes_are_gated_to_trusted_models(
     cache = _RecordingCache()
     service = _service(cache)
     agent = _StubAgent()
-    charges: list[str] = []
 
     await service.propose(
         DishLookupRequest(dish="pasta"),
         agent=agent,  # type: ignore[arg-type]
-        resolved=_probe_llm(charges, shared=shared),
     )
     await service.adapt(
         DishRewriteRequest(dish="pasta", ingredients=PASTA),
         agent=agent,  # type: ignore[arg-type]
-        resolved=_probe_llm(charges, shared=shared),
     )
 
     assert cache.stored == (["proposal", "assessment", "rewrite"] if trusted else [])
-    # Misses always charge, gated or not.
-    assert charges == ["charged", "charged"]
 
 
-async def test_adapt_charges_once_for_the_assessment_and_the_rewrite() -> None:
-    # Two model steps behind one request, and the shared-tier charge is one-shot:
-    # someone pays for asking, never for each step the answer happened to take.
-    charges: list[str] = []
-
-    await _service().adapt(
-        DishRewriteRequest(dish="pasta", ingredients=PASTA),
-        agent=_StubAgent(),  # type: ignore[arg-type]
-        resolved=_probe_llm(charges),
-    )
-
-    assert charges == ["charged"]
-
-
-async def test_a_cached_assessment_does_not_buy_a_free_rewrite() -> None:
-    """The charge is one-shot and cannot be re-armed once waived."""
-
+async def test_a_cached_assessment_still_gets_a_fresh_rewrite() -> None:
     class _AssessmentOnlyCache(_MissLookupCache):
         async def get_assessment(  # type: ignore[override]
             self, dish: str, ingredients: object
         ) -> DishAssessmentResponse:
             return _assessment_hit()
 
-    charges: list[str] = []
-
-    await _service(_AssessmentOnlyCache()).adapt(
+    assessment, adapted = await _service(_AssessmentOnlyCache()).adapt(
         DishRewriteRequest(dish="pasta", ingredients=PASTA),
         agent=_StubAgent(),  # type: ignore[arg-type]
-        resolved=_probe_llm(charges),
     )
 
-    assert charges == ["charged"]
+    assert assessment.model == "earlier/model"
+    assert adapted.name == "Courgette Pasta"
 
 
-async def test_a_cached_rewrite_still_pays_for_its_missing_assessment() -> None:
+async def test_a_cached_rewrite_still_runs_its_missing_assessment() -> None:
     hit = AdaptedDish(
         dish="pasta",
         name="Courgette Pasta",
@@ -342,32 +294,24 @@ async def test_a_cached_rewrite_still_pays_for_its_missing_assessment() -> None:
         ) -> AdaptedDish:
             return hit
 
-    charges: list[str] = []
-
-    _, adapted = await _service(_RewriteOnlyCache()).adapt(
+    assessment, adapted = await _service(_RewriteOnlyCache()).adapt(
         DishRewriteRequest(dish="pasta", ingredients=PASTA),
         agent=_StubAgent(),  # type: ignore[arg-type]
-        resolved=_probe_llm(charges),
     )
 
     assert adapted is hit
-    # The assessment behind it still ran and charged; the rewrite itself did not.
-    assert charges == ["charged"]
+    assert assessment.model == "stub/model"
 
 
-async def test_alternatives_charge_once() -> None:
-    charges: list[str] = []
-
+async def test_alternatives_answer_the_goal_asked_for() -> None:
     response = await _service().alternatives(
         DishAlternativesRequest(
             dish="pasta", goal=AlternativeGoal.SAME_STYLE, avoid_ingredients=["tomato"]
         ),
         agent=_StubAgent(),  # type: ignore[arg-type]
-        resolved=_probe_llm(charges),
     )
 
     assert response.goal is AlternativeGoal.SAME_STYLE
-    assert charges == ["charged"]
 
 
 class _StubRecipeAgent:
@@ -394,9 +338,8 @@ class _StubRecipeAgent:
         return RecipeGeneration(steps=["Chop.", "Simmer."], model="stub/model", usage=LLMUsage())
 
 
-async def test_a_recipe_charges_once_and_carries_the_advisories() -> None:
+async def test_a_recipe_carries_the_advisories() -> None:
     agent = _StubRecipeAgent()
-    charges: list[str] = []
 
     response = await _service().recipe(
         LookupRecipeRequest(
@@ -406,11 +349,9 @@ async def test_a_recipe_charges_once_and_carries_the_advisories() -> None:
             advisories=[Advisory(ingredient="spinach", note="fresh only")],
         ),
         agent=agent,  # type: ignore[arg-type]
-        resolved=_probe_llm(charges),
     )
 
     assert response.steps == ["Chop.", "Simmer."]
-    assert charges == ["charged"]
     # The assessment's advisories reach the agent as its cautioned ingredients.
     assert agent.calls[0]["name"] == "courgette pasta"
     assert agent.calls[0]["cautions"] == [CautionedIngredient(name="spinach", note="fresh only")]

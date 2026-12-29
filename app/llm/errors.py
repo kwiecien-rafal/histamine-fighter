@@ -19,13 +19,6 @@ class LLMConfigError(LLMError):
     """
 
 
-class ProviderNotAvailableError(LLMError):
-    """A known provider this deployment has not configured (e.g. the shared tier).
-
-    Translated to HTTP 501 at the API boundary.
-    """
-
-
 class LLMInvocationError(LLMError):
     """A model call failed while running an agent.
 

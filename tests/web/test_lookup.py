@@ -1,4 +1,4 @@
-"""Page tests for the dish lookup: the two ways in, the version they produce, and saving.
+"""Page tests for the dish lookup: the two ways in, and the version they produce.
 
 The agent is stubbed, so nothing here calls a model; the lookup rules themselves —
 the cache, the verdict, the grounding — are covered against the service and the
@@ -11,8 +11,6 @@ import re
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.enums import (
@@ -22,11 +20,8 @@ from app.enums import (
     DishIntegrity,
     RewriteOutcome,
     SafetyLevel,
-    SaveSource,
 )
 from app.llm.errors import LLMInvocationError, LLMRejectedError
-from app.models import SavedMeal
-from app.models.user import User
 from app.schemas.meal import (
     Adaptation,
     AdaptedDish,
@@ -398,19 +393,22 @@ async def test_a_refused_model_is_named_on_the_page(
     assert "Try again in a moment" not in response.text
 
 
-async def test_the_shared_tier_without_a_session_explains_itself_on_the_page(
-    client: AsyncClient, agent: _StubLookupAgent
+async def test_a_missing_key_explains_itself_on_the_page(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The API answers this with a 401 JSON body; a page has to say it in words."""
+    """A public visitor without a key reads why, and never falls back to the server's."""
+    monkeypatch.setattr(settings, "public_deployment", True)
+    monkeypatch.setattr(settings, "openai_api_key", "sk-server")
+
     response = await client.post(
         "/lookup/check",
         data={"dish": "spaghetti bolognese"},
-        headers={"X-LLM-Provider": "shared"},
+        headers={"X-LLM-Provider": "openai"},
     )
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert "Sign in to use the shared free tier" in response.text
+    assert "API key required" in response.text
 
 
 # --- checking a list you typed yourself -------------------------------------------
@@ -704,26 +702,6 @@ async def test_a_dish_with_no_version_can_still_be_cooked(
     assert recipe.cautioned == ["onion"]
 
 
-async def test_a_dish_with_no_version_can_still_be_saved(
-    user_client: AsyncClient,
-    public_user: User,
-    session: AsyncSession,
-    no_version: _StubLookupAgent,
-) -> None:
-    state = _carried_state(await _named(user_client))
-
-    response = await user_client.post("/lookup/save", data={"state": state})
-
-    assert response.status_code == 303
-    saved = (
-        await session.execute(select(SavedMeal).where(SavedMeal.user_id == public_user.id))
-    ).scalar_one()
-    # Kept as the dish it is, under the verdict it earned — held, never vouched for.
-    assert saved.name == "spaghetti bolognese"
-    assert saved.verdict is SafetyLevel.AVOID
-    assert [item["name"] for item in saved.ingredients] == ["tomato", "parmesan"]
-
-
 # --- retrying a run that came up short --------------------------------------------
 
 
@@ -914,69 +892,6 @@ async def test_a_failed_recipe_leaves_the_version_standing(
     assert "Courgette carries the sauce." in response.text
 
 
-# --- saving -----------------------------------------------------------------------
-
-
-async def test_an_anonymous_visitor_is_offered_the_account_not_the_save(
-    client: AsyncClient, agent: _StubLookupAgent
-) -> None:
-    page = await _named(client)
-
-    assert "Sign in to save this" in page
-    assert 'action="/lookup/save"' not in page
-
-
-async def test_saving_stores_the_version_and_opens_the_copy(
-    user_client: AsyncClient,
-    public_user: User,
-    session: AsyncSession,
-    agent: _StubLookupAgent,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        lookup, "build_recipe_agent", lambda *args: _StubRecipeAgent(["Boil.", "Toss."])
-    )
-    with_recipe = await user_client.post(
-        "/lookup/recipe", data={"state": _carried_state(await _named(user_client))}
-    )
-
-    response = await user_client.post(
-        "/lookup/save", data={"state": _carried_state(with_recipe.text)}
-    )
-
-    assert response.status_code == 303
-    saved = (
-        await session.execute(select(SavedMeal).where(SavedMeal.user_id == public_user.id))
-    ).scalar_one()
-    assert response.headers["location"] == f"/profile/meals/{saved.id}"
-    assert saved.source is SaveSource.LOOKUP
-    # Its own name, its own list, its own verdict — that is what will be cooked.
-    assert saved.name == "Spaghetti with Courgette"
-    assert saved.verdict is SafetyLevel.SAFE
-    assert [item["name"] for item in saved.ingredients] == ["courgette"]
-    # The recipe written on the result card rides into the save with it.
-    assert saved.recipe == ["Boil.", "Toss."]
-
-
-async def test_saving_the_same_result_twice_keeps_one_copy(
-    user_client: AsyncClient,
-    public_user: User,
-    session: AsyncSession,
-    agent: _StubLookupAgent,
-) -> None:
-    state = _carried_state(await _named(user_client))
-
-    await user_client.post("/lookup/save", data={"state": state})
-    await user_client.post("/lookup/save", data={"state": state})
-
-    rows = (
-        (await session.execute(select(SavedMeal).where(SavedMeal.user_id == public_user.id)))
-        .scalars()
-        .all()
-    )
-    assert len(rows) == 1
-
-
 # --- the carried state ------------------------------------------------------------
 
 
@@ -1007,16 +922,3 @@ async def test_a_public_deployment_offers_no_local_ollama(
 
     assert 'value="ollama" disabled' in markup(response.text)
     assert 'data-public-deployment="true"' in response.text
-
-
-async def test_the_shared_tier_is_closed_to_an_anonymous_visitor(client: AsyncClient) -> None:
-    response = await client.get("/lookup")
-
-    assert 'value="shared" disabled' in markup(response.text)
-    assert "Sign in</a> to use it." in response.text
-
-
-async def test_the_shared_tier_opens_once_signed_in(user_client: AsyncClient) -> None:
-    response = await user_client.get("/lookup")
-
-    assert 'value="shared" disabled' not in markup(response.text)

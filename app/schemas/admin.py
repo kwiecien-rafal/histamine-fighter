@@ -6,10 +6,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.enums import ApprovalStatus, MealType
-
-# The redundant alias marks a deliberate re-export: the email bound moved to
-# schemas/auth.py when public login landed, but admin importers keep working.
-from app.schemas.auth import MAX_EMAIL_CHARS as MAX_EMAIL_CHARS
 from app.schemas.meal import (
     MAX_DESCRIPTION_CHARS,
     MAX_DISH_CHARS,
@@ -20,6 +16,9 @@ from app.schemas.meal import (
     normalize_recipe,
     normalize_tags,
 )
+
+# Generous bound: just enough to reject absurd payloads.
+MAX_EMAIL_CHARS = 320
 
 # Generous bound: just enough to reject an absurd payload. A password over bcrypt's
 # 72-byte limit is allowed through and simply fails verification, never matching a

@@ -16,7 +16,7 @@ from app.core.client_ip import client_ip, ip_bucket
 
 
 def _rate_limit_key(request: Request) -> str:
-    """Key limits on the same /64-bucketed identity the daily quotas use."""
+    """Key limits on the /64-bucketed client address."""
     return ip_bucket(client_ip(request))
 
 

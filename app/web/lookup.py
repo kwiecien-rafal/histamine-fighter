@@ -9,26 +9,25 @@ is never one the index would refuse. The editor comes after the answer, not in
 front of it, so the person still has the last word without waiting for a list they
 did not ask to review.
 
-The lookup caches and the shared-tier charge live in ``DishLookupService``; these
-routes turn a form into that call and its refusal into page copy.
+The lookup caches live in ``DishLookupService``; these routes turn a form into that
+call and its refusal into page copy.
 
 Nothing is kept server-side between steps. Everything a result page can still do —
-write a recipe, fetch alternatives, save the dish — needs the assessment it came
-from, so the page carries it back in one hidden field that is re-validated here.
-That gives nothing away: the recipe, alternatives, and lookup-save payloads are all
-client-asserted by contract already, and both the verdict and the rewritten list
-were computed in code from the curated index before they were ever rendered.
+write a recipe, fetch alternatives — needs the assessment it came from, so the page
+carries it back in one hidden field that is re-validated here. That gives nothing
+away: the recipe and alternatives payloads are client-asserted by contract already,
+and both the verdict and the rewritten list were computed in code from the curated
+index before they were ever rendered.
 
 The LLM provider is resolved inside the handlers rather than through ``Depends``:
-a visitor who picked the shared tier without a session has to read an explanation
-on the page, not a bare 401 JSON body.
+a visitor whose provider has no key has to read an explanation on the page, not a
+bare 400 JSON body.
 """
 
 from typing import NamedTuple
-from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, ValidationError
 from slowapi.errors import RateLimitExceeded
 
@@ -36,18 +35,13 @@ from app.agents.dish_lookup import DishLookupAgent
 from app.dependencies import (
     build_dish_lookup_agent,
     build_recipe_agent,
-    get_current_user_optional,
     get_dish_lookup_service,
     get_ingredient_service,
     get_meal_service,
-    get_quota_service,
-    get_request_llm_config,
-    get_saved_meal_service,
 )
-from app.enums import AlternativeGoal, RewriteOutcome, SafetyLevel, SaveSource
+from app.enums import AlternativeGoal, RewriteOutcome, SafetyLevel
+from app.llm.config import LLMRequestConfig
 from app.llm.errors import LLMError, LLMInvocationError, LLMRejectedError
-from app.llm.request import RequestLLM
-from app.models.user import User
 from app.schemas.meal import (
     MAX_DISH_CHARS,
     AdaptedDish,
@@ -63,19 +57,15 @@ from app.schemas.meal import (
     RecipeGeneration,
     apply_adaptations,
 )
-from app.schemas.saved import SaveFromLookup
 from app.schemas.usage import LLMUsage
 from app.services.dish_lookup_service import DishLookupService
 from app.services.ingredient_service import IngredientService
 from app.services.meal_service import MealService
-from app.services.quota_service import QuotaExceededError, QuotaService
-from app.services.saved_meal_service import SavedMealService, SaveLimitReached
 from app.web.deps import (
     confirmed_ingredients,
     dish_chips,
     known_categories,
     read_known_categories,
-    require_user,
     swap_rows,
     templates,
 )
@@ -91,29 +81,25 @@ MANUAL_MIN_INGREDIENTS = 2
 # old tab — is the name path by default.
 MODE_OWN = "own"
 
-# Everything a step can fail with that the visitor should read as a sentence. The
-# HTTPException is the shared tier's own refusal (no session); the rest are domain
-# errors the app's exception handlers would otherwise turn into a JSON body.
-_STEP_FAILURES = (HTTPException, RateLimitExceeded, QuotaExceededError, LLMError)
+# Everything a step can fail with that the visitor should read as a sentence, which
+# the app's exception handlers would otherwise turn into a JSON body.
+_STEP_FAILURES = (RateLimitExceeded, LLMError)
 
 
 class LookupState(BaseModel):
     """Everything a result page holds, round-tripped through one hidden field.
 
-    ``lookup_id`` is minted once per assessment and becomes the save's key, so
-    saving the same result twice is idempotent while a fresh assessment saves as
-    its own row. ``alternatives`` keeps the suggestions already fetched for each
-    goal, so going back to a goal costs no second model call.
+    ``alternatives`` keeps the suggestions already fetched for each goal, so going
+    back to a goal costs no second model call.
 
     ``adapted`` is required, not optional: every way into this flow assesses and
     rewrites in one step, so the dish the page is *about* is always the rewritten
-    one. The recipe, the save, and the ingredient list follow it through the
+    one. The recipe and the ingredient list follow it through the
     properties below rather than each step deciding which dish it means. A state
     from before that — a tab held open across a deploy — fails validation here and
     is sent back to the start, which is what any unreadable state does.
     """
 
-    lookup_id: UUID = Field(default_factory=uuid4)
     result: DishAssessmentResponse
     # The list the verdict was computed from, categories included. Carried because
     # a re-check re-grounds it, and a category dropped here would miss the
@@ -127,10 +113,6 @@ class LookupState(BaseModel):
     def dish(self) -> str:
         """The dish this page is now about."""
         return self.adapted.name
-
-    @property
-    def verdict(self) -> SafetyLevel:
-        return self.adapted.verdict
 
     @property
     def description(self) -> str:
@@ -190,8 +172,6 @@ async def check(
     mode: str = Form(default=""),
     ingredient: list[str] = Form(default=[]),
     ingredient_categories: str = Form(default=""),
-    user: User | None = Depends(get_current_user_optional),
-    quota: QuotaService = Depends(get_quota_service),
     ingredient_service: IngredientService = Depends(get_ingredient_service),
     meals: MealService = Depends(get_meal_service),
     lookup: DishLookupService = Depends(get_dish_lookup_service),
@@ -232,9 +212,9 @@ async def check(
 
     proposed = LLMUsage()
     try:
-        resolved, agent = await _lookup_agent(request, user, quota, ingredient_service, meals)
+        agent = _lookup_agent(request, ingredient_service, meals)
         if not own:
-            proposal = await lookup.propose(named, agent=agent, resolved=resolved)
+            proposal = await lookup.propose(named, agent=agent)
             if not proposal.recognized or not proposal.ingredients:
                 # No dish in the text: say so, rather than spending the rewrite call
                 # on nonsense and calling the result a version of something.
@@ -243,7 +223,7 @@ async def check(
         rewrite = DishRewriteRequest.model_validate(
             {"dish": dish, "ingredients": [item.model_dump() for item in listed]}
         )
-        assessment, adapted = await lookup.adapt(rewrite, agent=agent, resolved=resolved)
+        assessment, adapted = await lookup.adapt(rewrite, agent=agent)
         state = LookupState(result=assessment, confirmed=rewrite.ingredients, adapted=adapted)
     except _STEP_FAILURES as exc:
         return _back(_failure_message(exc))
@@ -260,8 +240,6 @@ async def check(
 async def adapt_result(
     request: Request,
     state: str = Form(),
-    user: User | None = Depends(get_current_user_optional),
-    quota: QuotaService = Depends(get_quota_service),
     ingredients: IngredientService = Depends(get_ingredient_service),
     meals: MealService = Depends(get_meal_service),
     lookup: DishLookupService = Depends(get_dish_lookup_service),
@@ -270,8 +248,8 @@ async def adapt_result(
     current = _read_state(state)
     payload = DishRewriteRequest(dish=current.result.dish, ingredients=current.confirmed)
     try:
-        resolved, agent = await _lookup_agent(request, user, quota, ingredients, meals)
-        assessment, adapted = await lookup.adapt(payload, agent=agent, resolved=resolved)
+        agent = _lookup_agent(request, ingredients, meals)
+        assessment, adapted = await lookup.adapt(payload, agent=agent)
         # The assessment comes back from the same cache row the page was built
         # from; taking the fresh one keeps the two halves of the page in step.
         current.result = assessment
@@ -304,8 +282,6 @@ async def refine(request: Request, state: str = Form()) -> HTMLResponse:
 async def write_recipe(
     request: Request,
     state: str = Form(),
-    user: User | None = Depends(get_current_user_optional),
-    quota: QuotaService = Depends(get_quota_service),
     ingredients: IngredientService = Depends(get_ingredient_service),
     lookup: DishLookupService = Depends(get_dish_lookup_service),
 ) -> HTMLResponse:
@@ -323,10 +299,8 @@ async def write_recipe(
         advisories=current.advisories,
     )
     try:
-        resolved = await get_request_llm_config(request, user, quota)
-        recipe = await lookup.recipe(
-            payload, agent=build_recipe_agent(resolved, ingredients), resolved=resolved
-        )
+        agent = build_recipe_agent(LLMRequestConfig.from_headers(request), ingredients)
+        recipe = await lookup.recipe(payload, agent=agent)
     except _STEP_FAILURES as exc:
         return _safe_page(request, current, error=_failure_message(exc))
     current.recipe = recipe
@@ -338,8 +312,6 @@ async def suggest_alternatives(
     request: Request,
     state: str = Form(),
     goal: AlternativeGoal = Form(),
-    user: User | None = Depends(get_current_user_optional),
-    quota: QuotaService = Depends(get_quota_service),
     ingredients: IngredientService = Depends(get_ingredient_service),
     meals: MealService = Depends(get_meal_service),
     lookup: DishLookupService = Depends(get_dish_lookup_service),
@@ -355,8 +327,8 @@ async def suggest_alternatives(
         return _safe_page(request, current, error="There is nothing here to suggest against.")
 
     try:
-        resolved, agent = await _lookup_agent(request, user, quota, ingredients, meals)
-        suggestions = await lookup.alternatives(payload, agent=agent, resolved=resolved)
+        agent = _lookup_agent(request, ingredients, meals)
+        suggestions = await lookup.alternatives(payload, agent=agent)
     except _STEP_FAILURES as exc:
         return _safe_page(request, current, goal=goal, error=_failure_message(exc))
     current.alternatives[goal] = suggestions
@@ -368,53 +340,11 @@ async def suggest_alternatives(
     )
 
 
-@router.post("/save", name="web.lookup_save")
-async def save_result(
-    request: Request,
-    state: str = Form(),
-    user: User = Depends(require_user),
-    service: SavedMealService = Depends(get_saved_meal_service),
-    meals: MealService = Depends(get_meal_service),
-) -> Response:
-    """Put the dish on the page onto the visitor's shelf, then open their copy of it."""
-    current = _read_state(state)
-    if not current.ingredients:
-        return _safe_page(request, current, error="There is no dish here to save.")
-    # Validated rather than constructed: the schema's own normalizers are what cap
-    # and dedupe a lookup save, and they read raw input.
-    payload = SaveFromLookup.model_validate(
-        {
-            "source": SaveSource.LOOKUP,
-            "lookup_id": current.lookup_id,
-            "dish": current.dish,
-            "verdict": current.verdict,
-            "description": current.description,
-            "ingredients": [{"name": item.name} for item in current.ingredients],
-            "model": current.model,
-            "recipe": current.recipe.steps if current.recipe else None,
-            "recipe_model": current.recipe.model if current.recipe else None,
-        }
-    )
-    try:
-        saved, _ = await service.save(user.id, payload, meals=meals)
-    except SaveLimitReached as exc:
-        # The per-user cap is the only refusal a save from here can hit.
-        return _safe_page(request, current, error=str(exc))
-    except RateLimitExceeded:
-        return _safe_page(request, current, error="That's a lot of saves at once. Wait a minute.")
-    return RedirectResponse(f"/profile/meals/{saved.id}", status_code=status.HTTP_303_SEE_OTHER)
-
-
-async def _lookup_agent(
-    request: Request,
-    user: User | None,
-    quota: QuotaService,
-    ingredients: IngredientService,
-    meals: MealService,
-) -> tuple[RequestLLM, DishLookupAgent]:
-    """Resolve this request's provider and wire the dish-lookup agent to it."""
-    resolved = await get_request_llm_config(request, user, quota)
-    return resolved, build_dish_lookup_agent(resolved, ingredients, meals)
+def _lookup_agent(
+    request: Request, ingredients: IngredientService, meals: MealService
+) -> DishLookupAgent:
+    """Wire the dish-lookup agent to the provider this request asks for."""
+    return build_dish_lookup_agent(LLMRequestConfig.from_headers(request), ingredients, meals)
 
 
 def _alternatives_request(
@@ -523,11 +453,6 @@ def _safe_page(
 
 def _failure_message(exc: BaseException) -> str:
     """Page copy for a step the app could not complete."""
-    if isinstance(exc, HTTPException):
-        # The shared tier's own refusal, already written for the person reading it.
-        return str(exc.detail)
-    if isinstance(exc, QuotaExceededError):
-        return "You're out of free AI calls for today. Your account page shows when they reset."
     if isinstance(exc, RateLimitExceeded):
         return "That's a lot of checks at once. Wait a minute, then try again."
     if isinstance(exc, LLMRejectedError):

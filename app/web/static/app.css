@@ -12,7 +12,6 @@
   --caution-soft: #fdf3e6;
   --danger: #8f2d20;
   --masthead: #6bbb9d;
-  --masthead-line: #3f8b71;
   --radius: 4px;
   --gap: 1rem;
   --measure: 62rem;
@@ -138,9 +137,8 @@ a:hover {
   color: var(--ink);
 }
 
-/* The brand takes the auto margin, so the sections sit at the right edge and the
-   account slot sits beyond them, behind a rule that marks it as a different kind
-   of thing. Both groups wrap under the brand on a narrow screen. */
+/* The brand takes the auto margin, so the sections sit at the right edge. They wrap
+   under the brand on a narrow screen. */
 .masthead .wrap {
   display: flex;
   flex-wrap: wrap;
@@ -157,18 +155,12 @@ a:hover {
   text-decoration: none;
 }
 
-.masthead__nav,
-.masthead__session {
+.masthead__nav {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.5rem 1.25rem;
   font-size: 0.9375rem;
-}
-
-.masthead__session {
-  padding-left: 1.25rem;
-  border-left: 1px solid var(--masthead-line);
 }
 
 .masthead a {
@@ -184,13 +176,6 @@ a:hover {
 .masthead a[aria-current="page"] {
   text-decoration: underline;
   text-underline-offset: 0.3em;
-}
-
-.masthead__account {
-  max-width: 14rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .colophon {
@@ -318,12 +303,6 @@ a:hover {
 
 .verdict--danger {
   color: var(--danger);
-}
-
-.countdown {
-  font-variant-numeric: tabular-nums;
-  font-size: 1.5rem;
-  font-weight: 600;
 }
 
 /* --- controls ----------------------------------------------------------- */

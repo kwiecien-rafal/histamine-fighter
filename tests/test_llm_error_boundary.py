@@ -4,19 +4,13 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from app.llm.errors import (
-    LLMConfigError,
-    LLMInvocationError,
-    LLMRejectedError,
-    ProviderNotAvailableError,
-)
+from app.llm.errors import LLMConfigError, LLMInvocationError, LLMRejectedError
 
 
 @pytest.mark.parametrize(
     ("failure", "status"),
     [
         (LLMConfigError("no such provider"), 400),
-        (ProviderNotAvailableError("not wired up yet"), 501),
         (LLMRejectedError("the provider would not run that model"), 400),
         (LLMInvocationError("the model would not answer"), 502),
     ],

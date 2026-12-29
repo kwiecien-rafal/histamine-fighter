@@ -1,19 +1,18 @@
 """Single source of truth for the requester's IP address and its abuse key.
 
-Everything that keys on the client address (the slowapi burst limiter, the daily
-quota counters, signup stamping, auth logs) must agree on what that address is,
-so they all read it from here. The value comes from ``request.client``, which is
-correct behind a reverse proxy only when uvicorn runs with ``--proxy-headers``
-and ``--forwarded-allow-ips`` set to the proxy; the app never parses
-X-Forwarded-For itself, since a spoofable header here would let one client mint
-unlimited quota identities.
+Everything that keys on the client address (the slowapi limiter on the admin login,
+auth logs) must agree on what that address is, so they all read it from here. The value
+comes from ``request.client``, which is correct behind a reverse proxy only when uvicorn
+runs with ``--proxy-headers`` and ``--forwarded-allow-ips`` set to the proxy; the app
+never parses X-Forwarded-For itself, since a spoofable header here would let one client
+mint unlimited rate-limit identities.
 
-Rate and quota keys go through ``ip_bucket``: an IPv6 subscriber typically holds
+Rate-limit keys go through ``ip_bucket``: an IPv6 subscriber typically holds
 an entire /64 and can hop addresses inside it freely, so counting per full
 address would make every per-IP cap free to bypass. Bucketing at /64 treats the
 allocation, not the address, as the identity — the same choice Cloudflare and
 most rate limiters make. IPv4 addresses are the allocation already and pass
-through unchanged. Logs and ``created_from_ip`` keep the exact address.
+through unchanged. Logs keep the exact address.
 """
 
 from ipaddress import AddressValueError, IPv6Address, IPv6Network, ip_address
@@ -49,7 +48,7 @@ def warn_if_unproxied(request: Request) -> None:
             host=request.client.host,
             hint="loopback client on a public deployment; run uvicorn with "
             "--proxy-headers and --forwarded-allow-ips set to the proxy, or every "
-            "caller shares one rate-limit and quota bucket.",
+            "caller shares one rate-limit bucket.",
         )
 
 

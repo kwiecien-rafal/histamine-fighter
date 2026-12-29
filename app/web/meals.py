@@ -1,8 +1,4 @@
-"""The public meal pages: the curated browse, and one meal in full.
-
-A signed-in visitor can save a meal straight from its page, so that read also asks
-whether the meal is already on the visitor's shelf.
-"""
+"""The public meal pages: the curated browse, and one meal in full."""
 
 from urllib.parse import urlencode
 from uuid import UUID
@@ -10,16 +6,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 
-from app.dependencies import (
-    get_current_user_optional,
-    get_meal_service,
-    get_saved_meal_service,
-)
-from app.enums import MealType, SaveSource
-from app.models.user import User
+from app.dependencies import get_meal_service
+from app.enums import MealType
 from app.services.meal_service import MealService, public_card, public_detail
-from app.services.saved_meal_service import SavedMealService
-from app.web.deps import current_path, templates
+from app.web.deps import templates
 
 router = APIRouter()
 
@@ -63,8 +53,6 @@ async def meal_detail(
     request: Request,
     meal_id: UUID,
     service: MealService = Depends(get_meal_service),
-    saves: SavedMealService = Depends(get_saved_meal_service),
-    user: User | None = Depends(get_current_user_optional),
 ) -> HTMLResponse:
     """One approved meal in full. A pending, rejected, or unknown id all read as missing."""
     row = await service.get_approved(meal_id)
@@ -72,20 +60,7 @@ async def meal_detail(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="That meal is not in the public pool."
         )
-    saved = (
-        await saves.saves_for_sources(user.id, SaveSource.CURATED, [str(meal_id)])
-        if user is not None
-        else {}
-    )
-    return templates.TemplateResponse(
-        request,
-        "meal_detail.html",
-        {
-            "meal": public_detail(row),
-            "save_id": saved.get(str(meal_id)),
-            "back_url": current_path(request),
-        },
-    )
+    return templates.TemplateResponse(request, "meal_detail.html", {"meal": public_detail(row)})
 
 
 def _browse_url(meal_type: MealType | None, offset: int) -> str:

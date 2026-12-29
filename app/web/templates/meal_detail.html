@@ -5,6 +5,5 @@
 {% block content %}
   <p><a href="{{ url_for('web.meals').path }}">← All meals</a></p>
   {{ ui.meal_card(meal) }}
-  <div class="row">{{ ui.save_control(user, "curated", meal.id, save_id, back_url) }}</div>
   {{ ui.medical_note() }}
 {% endblock %}
