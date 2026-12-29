@@ -103,7 +103,6 @@ def _adapted(
     *,
     outcome: RewriteOutcome = RewriteOutcome.ADAPTED,
     name: str = "Spaghetti with Courgette",
-    dish: str = "spaghetti bolognese",
     ingredients: list[str] | None = None,
     changes: list[IngredientChange] | None = None,
     blocked: list[str] | None = None,
@@ -112,7 +111,6 @@ def _adapted(
 ) -> AdaptedDish:
     """A rewritten dish, adapted unless a test asks for one of the dead ends."""
     return AdaptedDish(
-        dish=dish,
         name=name,
         outcome=outcome,
         explanation="Courgette carries the sauce.",
@@ -196,7 +194,7 @@ class _StubLookupAgent:
         if self._failing:
             raise self._failure
         self.adapted_from = ingredients
-        return self._adapted or _adapted(dish=assessment.dish)
+        return self._adapted or _adapted()
 
 
 class _StubRecipeAgent:
@@ -316,7 +314,6 @@ async def test_a_named_dish_reports_every_call_behind_the_page(
     """Propose, assess and the rewrite ran behind one post, so one line covers them all."""
     page = await _named(client)
 
-    assert 'data-step="safe"' in page
     assert 'data-input="1800"' in page
 
 

@@ -23,7 +23,7 @@ from app.schemas.meal import (
     MAX_CONFIRMED_INGREDIENTS,
     MAX_DESCRIPTION_CHARS,
     MAX_DISH_CHARS,
-    MAX_INGREDIENT_CHARS,
+    ProposedIngredient,
 )
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
 from tests.web.factories import add_curated_meal
@@ -484,19 +484,17 @@ async def test_an_approved_meal_cannot_be_rewritten(
 
 def test_an_edit_is_capped() -> None:
     """Over-long values are cut to the shared bounds rather than rejected."""
-    long_name = "x" * (MAX_INGREDIENT_CHARS + 50)
     update = AdminMealUpdate.model_validate(
         {
             "name": "n" * (MAX_DISH_CHARS + 50),
             "description": "d" * (MAX_DESCRIPTION_CHARS + 50),
-            "ingredients": [{"name": long_name}, *({"name": f"item {n}"} for n in range(30))],
+            "ingredients": [ProposedIngredient(name=f"item {number}") for number in range(31)],
         }
     )
 
     assert len(update.name) == MAX_DISH_CHARS
     assert len(update.description) == MAX_DESCRIPTION_CHARS
     assert len(update.ingredients) == MAX_CONFIRMED_INGREDIENTS
-    assert len(update.ingredients[0].name) == MAX_INGREDIENT_CHARS
 
 
 async def test_an_admin_keeps_the_panel_after_a_role_change(

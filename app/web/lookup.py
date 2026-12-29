@@ -140,7 +140,6 @@ class ModelCall(NamedTuple):
     none at all rather than as a call that cost nothing.
     """
 
-    step: str
     model: str
     usage: LLMUsage
 
@@ -293,7 +292,7 @@ async def write_recipe(
     except _STEP_FAILURES as exc:
         return _safe_page(request, current, error=_failure_message(exc))
     current.recipe = recipe
-    return _safe_page(request, current, call=ModelCall("recipe", recipe.model, recipe.usage))
+    return _safe_page(request, current, call=ModelCall(recipe.model, recipe.usage))
 
 
 def _lookup_agent(request: Request, ingredients: IngredientService) -> DishLookupAgent:
@@ -304,7 +303,6 @@ def _lookup_agent(request: Request, ingredients: IngredientService) -> DishLooku
 def _rewrite_call(*parts: LLMUsage, model: str) -> ModelCall:
     """One usage line for a page several calls produced."""
     return ModelCall(
-        "safe",
         model,
         LLMUsage(
             calls=sum(part.calls for part in parts),

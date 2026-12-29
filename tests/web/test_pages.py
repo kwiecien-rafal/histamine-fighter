@@ -56,11 +56,6 @@ async def test_every_page_carries_the_shell(client: AsyncClient) -> None:
         assert 'href="/meals"' in response.text, path
 
 
-async def test_the_account_pages_are_gone(client: AsyncClient) -> None:
-    for path in ("/login", "/account", "/profile"):
-        assert (await client.get(path)).status_code == 404, path
-
-
 async def test_unrouted_path_renders_an_html_not_found(client: AsyncClient) -> None:
     """A path matching no route at all — the commonest 404 — must not answer with JSON."""
     response = await client.get("/mealz")
@@ -78,17 +73,23 @@ async def test_web_route_404_keeps_its_own_message(client: AsyncClient) -> None:
     assert "That meal is not in the public pool." in response.text
 
 
-async def test_admin_404_is_still_json(client: AsyncClient) -> None:
-    """The HTML error page must not leak into the admin routes' error contract."""
-    response = await client.get("/admin/nothing-here")
+async def test_a_missing_static_file_is_still_json(client: AsyncClient) -> None:
+    response = await client.get("/static/nothing-here")
 
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/json")
     assert response.json() == {"detail": "Not Found"}
 
 
-async def test_the_public_json_api_is_gone(client: AsyncClient) -> None:
-    for path in ("/api/v1/meals", "/api/v1/daily/meals", "/api/v1/auth/me"):
+async def test_an_unknown_admin_path_gets_the_html_not_found(client: AsyncClient) -> None:
+    response = await client.get("/admin/nothing-here")
+
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("text/html")
+
+
+async def test_no_api_docs_are_served(client: AsyncClient) -> None:
+    for path in ("/docs", "/redoc", "/openapi.json"):
         assert (await client.get(path)).status_code == 404, path
 
 

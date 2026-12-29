@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.enums import ApprovalStatus, MealType
 from app.models import CuratedMeal
 from app.schemas.admin import AdminMealUpdate
-from app.services.meal_service import MealService, public_card, public_detail
+from app.schemas.meal import ProposedIngredient
+from app.services.meal_service import MealService, public_detail
 
 # --- apply_edit -------------------------------------------------------------------
 
@@ -31,7 +32,7 @@ def _update(meal: CuratedMeal, **overrides: object) -> AdminMealUpdate:
     base: dict[str, object] = {
         "name": meal.name,
         "description": meal.description,
-        "ingredients": [{"name": "courgette", "category": "vegetable"}],
+        "ingredients": [ProposedIngredient(name="courgette", category="vegetable")],
         "recipe": ["Cook it."],
         "tags": list(meal.tags),
     }
@@ -56,7 +57,7 @@ async def test_apply_edit_updates_the_ingredients_and_their_flags(session: Async
 
     await MealService(session).apply_edit(
         meal,
-        _update(meal, ingredients=[{"name": "buckwheat", "category": "grain"}]),
+        _update(meal, ingredients=[ProposedIngredient(name="buckwheat", category="grain")]),
         unverified=["buckwheat"],
         cautioned=[],
     )
@@ -76,12 +77,3 @@ async def test_public_detail_hides_the_review_notes(session: AsyncSession) -> No
     detail = public_detail(meal)
 
     assert "unverified_ingredients" not in detail.model_dump()
-
-
-async def test_public_card_flags_absent_content(session: AsyncSession) -> None:
-    meal = await _add_pending(session, name="Bare", description="raw", tags=[])
-    meal.recipe = None
-
-    card = public_card(meal)
-
-    assert card.has_recipe is False

@@ -17,14 +17,12 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Res
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 from slowapi.errors import RateLimitExceeded
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.client_ip import client_ip
 from app.core.ratelimit import auth_rate_limit, limiter
 from app.core.security import create_access_token
 from app.core.session_cookie import clear_session_cookie, set_session_cookie
-from app.db.session import get_session
 from app.dependencies import (
     get_current_user_optional,
     get_ingredient_service,
@@ -260,7 +258,6 @@ async def create_meal(
     admin: User = Depends(require_admin_page),
     meal_service: MealService = Depends(get_meal_service),
     ingredient_service: IngredientService = Depends(get_ingredient_service),
-    session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Store a hand-written meal as pending review, once the index gate lets it through."""
     try:
@@ -420,16 +417,14 @@ def _editable(meal: CuratedMeal | None) -> CuratedMeal:
     return meal
 
 
-def _refusal(exc: Exception) -> Refusal:
+def _refusal(exc: ValidationError | UnsafeMealEdit) -> Refusal:
     """A rejected submission as the copy its form shows."""
-    if isinstance(exc, ValidationError):
-        location = exc.errors()[0]["loc"]
-        field = str(location[0]) if location else ""
-        fallback = "That meal couldn't be saved. Check the fields and retry."
-        return Refusal(_FIELD_MESSAGES.get(field, fallback), [], False)
     if isinstance(exc, UnsafeMealEdit):
         return Refusal(exc.message, exc.blockers, exc.can_confirm)
-    return Refusal(str(getattr(exc, "detail", exc)), [], False)
+    location = exc.errors()[0]["loc"]
+    field = str(location[0]) if location else ""
+    fallback = "That meal couldn't be saved. Check the fields and retry."
+    return Refusal(_FIELD_MESSAGES.get(field, fallback), [], False)
 
 
 def _review_state(value: str) -> ApprovalStatus:

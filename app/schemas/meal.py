@@ -375,7 +375,7 @@ class LookupRecipeRequest(BaseModel):
     @classmethod
     def _normalize_description(cls, value: object) -> object:
         # Truncate, don't reject: the client echoes model prose whose length it
-        # does not control (same treatment as a lookup save's description).
+        # does not control.
         if not isinstance(value, str):
             return value
         return normalize_dish_text(value, max_chars=MAX_DESCRIPTION_CHARS)
@@ -479,7 +479,6 @@ class AdaptedDish(BaseModel):
     rewrite loop verifies before an outcome of ``adapted`` is possible.
     """
 
-    dish: str = Field(description="The dish the visitor asked about.")
     name: str = Field(description="The dish the visitor named; code-set, never model-written.")
     outcome: RewriteOutcome = Field(description="How the attempt ended.")
     explanation: str = Field(description="Short reason for what came back.")
@@ -509,10 +508,9 @@ class AdaptedDish(BaseModel):
 class PublicMealCard(BaseModel):
     """One approved meal as the browse *list* serves it: a lean summary, not the meal.
 
-    The list ships no ingredients or recipe, only whether a recipe exists
-    (``has_recipe``), so a page of many meals stays small; the full detail loads from
-    ``/meals/{id}`` on click. The ``id`` is the stable key and the deep link to that
-    detail.
+    The list ships no ingredients or recipe, so a page of many meals stays small; the
+    full detail loads from ``/meals/{id}`` on click. The ``id`` is the stable key and
+    the deep link to that detail.
     """
 
     id: UUID
@@ -520,7 +518,6 @@ class PublicMealCard(BaseModel):
     name: str
     description: str
     tags: list[str]
-    has_recipe: bool
 
 
 class PublicMealDetail(BaseModel):

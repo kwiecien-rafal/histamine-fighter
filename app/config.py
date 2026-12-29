@@ -54,6 +54,8 @@ class Settings(BaseSettings):
         "anthropic_api_key",
         "gemini_api_key",
         "openrouter_api_key",
+        "langfuse_public_key",
+        "langfuse_secret_key",
         mode="before",
     )
     @classmethod

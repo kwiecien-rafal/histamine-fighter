@@ -1409,8 +1409,7 @@ async def test_adapt_returns_a_version_the_index_clears(session: AsyncSession) -
     )
 
     assert result.outcome is RewriteOutcome.ADAPTED
-    assert result.dish == "Spaghetti Bolognese"
-    assert result.name == result.dish
+    assert result.name == "Spaghetti Bolognese"
     assert [item.name for item in result.ingredients] == ["courgette", "basil"]
     assert result.verdict is SafetyLevel.SAFE
     assert result.usage.calls == 1

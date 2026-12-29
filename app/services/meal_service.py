@@ -166,7 +166,6 @@ def public_card(row: CuratedMeal) -> PublicMealCard:
         name=row.name,
         description=row.description,
         tags=list(row.tags),
-        has_recipe=bool(row.recipe),
     )
 
 

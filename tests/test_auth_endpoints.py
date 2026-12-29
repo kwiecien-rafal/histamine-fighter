@@ -2,41 +2,36 @@
 
 These run against the test database (the conftest ``client``/``authenticated_client``
 share the rolled-back session), so they cover the real cookie flow end to end: login
-sets an httpOnly cookie, the gate re-reads the user, and require_admin enforces the
-role. No shipped route uses require_admin, so the gate tests mount one of their own.
+sets an httpOnly cookie, and the gate re-reads the user and enforces the role. The gate
+tests go through the blank meal form, a page only an admin can open.
 """
 
 from uuid import uuid4
 
 import pytest
-from fastapi import Depends, FastAPI
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
 from app.config import settings
 from app.core.ratelimit import limiter
 from app.core.security import create_access_token, hash_password
-from app.dependencies import require_admin
 from app.enums import Role
 from app.models.user import User
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
 
-GATED_PATH = "/admin/gated"
-
-
-@pytest.fixture(autouse=True)
-def _gated_route(test_app: FastAPI) -> None:
-    """Mount a route behind require_admin on the app under test."""
-
-    @test_app.post(GATED_PATH, dependencies=[Depends(require_admin)])
-    async def gated() -> None:
-        """Answer only a caller the gate let through."""
+GATED_PATH = "/admin/ui/meals/new"
 
 
 def _cookie_header(token: str) -> dict[str, str]:
     """A raw Cookie header carrying a session token, bypassing the client jar."""
     return {"Cookie": f"{settings.session_cookie_name}={token}"}
+
+
+def _assert_sent_to_sign_in(response: Response) -> None:
+    """The gate's refusal: a redirect to the panel's sign-in form."""
+    assert response.status_code == 303
+    assert response.headers["location"] == "/admin"
 
 
 # --- POST /admin/login ------------------------------------------------------------
@@ -147,28 +142,36 @@ async def test_login_is_rate_limited(
 # --- auth gate (authentication) ---------------------------------------------------
 
 
-async def test_protected_route_without_a_cookie_is_401(client: AsyncClient) -> None:
-    resp = await client.post(GATED_PATH)
-    assert resp.status_code == 401
+async def test_a_valid_session_passes_the_gate(client: AsyncClient, admin_user: User) -> None:
+    token = create_access_token(str(admin_user.id), token_version=admin_user.token_version)
+    resp = await client.get(GATED_PATH, headers=_cookie_header(token))
+    assert resp.status_code == 200
 
 
-async def test_a_garbage_cookie_is_401(client: AsyncClient) -> None:
-    resp = await client.post(GATED_PATH, headers=_cookie_header("not.a.jwt"))
-    assert resp.status_code == 401
+async def test_protected_route_without_a_cookie_is_refused(client: AsyncClient) -> None:
+    resp = await client.get(GATED_PATH)
+    _assert_sent_to_sign_in(resp)
 
 
-async def test_a_token_for_a_missing_user_is_401(client: AsyncClient) -> None:
+async def test_a_garbage_cookie_is_refused(client: AsyncClient) -> None:
+    resp = await client.get(GATED_PATH, headers=_cookie_header("not.a.jwt"))
+    _assert_sent_to_sign_in(resp)
+
+
+async def test_a_token_for_a_missing_user_is_refused(client: AsyncClient) -> None:
     # Well-signed, but its subject (a random id) has no account.
     token = create_access_token(str(uuid4()), token_version=1)
-    resp = await client.post(GATED_PATH, headers=_cookie_header(token))
-    assert resp.status_code == 401
+    resp = await client.get(GATED_PATH, headers=_cookie_header(token))
+    _assert_sent_to_sign_in(resp)
 
 
-async def test_a_token_with_a_stale_version_is_401(client: AsyncClient, admin_user: User) -> None:
+async def test_a_token_with_a_stale_version_is_refused(
+    client: AsyncClient, admin_user: User
+) -> None:
     # A token minted under an earlier password (lower version) is revoked by a reset.
     token = create_access_token(str(admin_user.id), token_version=0)
-    resp = await client.post(GATED_PATH, headers=_cookie_header(token))
-    assert resp.status_code == 401
+    resp = await client.get(GATED_PATH, headers=_cookie_header(token))
+    _assert_sent_to_sign_in(resp)
 
 
 async def test_an_inactive_user_is_rejected(client: AsyncClient, session: AsyncSession) -> None:
@@ -184,8 +187,8 @@ async def test_an_inactive_user_is_rejected(client: AsyncClient, session: AsyncS
     await session.flush()
     token = create_access_token(str(user.id), token_version=user.token_version)
 
-    resp = await client.post(GATED_PATH, headers=_cookie_header(token))
-    assert resp.status_code == 401
+    resp = await client.get(GATED_PATH, headers=_cookie_header(token))
+    _assert_sent_to_sign_in(resp)
 
 
 # --- authorization (role) ---------------------------------------------------------
@@ -195,7 +198,7 @@ async def test_a_non_admin_user_is_forbidden_from_admin_routes(
     client: AsyncClient, session: AsyncSession
 ) -> None:
     # Login is authentication only, so a role=user account with a password can sign in,
-    # but require_admin refuses it on admin routes (403, not 401).
+    # but the gate refuses it on admin routes.
     user = User(
         email="user@example.com",
         password_hash=hash_password(ADMIN_PASSWORD),
@@ -209,7 +212,7 @@ async def test_a_non_admin_user_is_forbidden_from_admin_routes(
     )
     assert login.status_code == 303
 
-    assert (await client.post(GATED_PATH)).status_code == 403
+    _assert_sent_to_sign_in(await client.get(GATED_PATH))
 
 
 # --- CSRF Origin check ------------------------------------------------------------

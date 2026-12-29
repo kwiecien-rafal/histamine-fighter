@@ -7,16 +7,15 @@ past via ``confirm_flagged``. The recipe prose is not scanned, so an admin note 
 reading (the lookup itself failed) blocks unconditionally, since confirming it would
 be confirming blind.
 
-Two helpers split the work: ``verify_edit`` re-derives the verdict via the shared
-``verify_submission``; ``ensure_safe`` applies the policy and raises. The refusals are
-domain errors, not HTTP ones, so the admin pages can word them into the form the
-submission came from.
+Two helpers split the work: ``verify_edit`` re-derives the verdict from the index;
+``ensure_safe`` applies the policy and raises. The refusals are domain errors, not HTTP
+ones, so the admin pages can word them into the form the submission came from.
 """
 
-from app.agents.meal_verification import MealVerification
+from app.agents.meal_verification import MealVerification, verify_meal
 from app.enums import TraceReading
 from app.schemas.admin import MealEditFields
-from app.services.ingredient_lookup import verify_submission
+from app.services.ingredient_lookup import lookup_ingredients
 from app.services.ingredient_service import IngredientService
 
 _EDIT_UNSAFE = "The edit introduces an ingredient the index flags."
@@ -47,7 +46,10 @@ class EditTargetNotPending(Exception):
 
 async def verify_edit(service: IngredientService, payload: MealEditFields) -> MealVerification:
     """Re-derive an edited meal's ingredient verdict against the index."""
-    return await verify_submission(service, payload.ingredients)
+    lookups = await lookup_ingredients(
+        service, [(item.name, item.category) for item in payload.ingredients]
+    )
+    return verify_meal(lookups)
 
 
 def ensure_safe(verification: MealVerification, *, confirmed: bool) -> list[str]:

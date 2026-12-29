@@ -1,4 +1,4 @@
-"""Resolve a LangChain chat model for the agentic tool-calling loop.
+"""Resolve a LangChain chat model for the agents.
 
 Returns a :class:`ChatModel` — the LangChain ``BaseChatModel`` paired with its
 transparency-badge name — because ``BaseChatModel`` has no uniform way to report
@@ -51,7 +51,7 @@ class ChatModel:
 
 
 def build_chat_model(cfg: LLMRequestConfig, *, allow_server_key: bool = True) -> ChatModel:
-    """Resolve a tool-capable chat model for a request, with its badge name."""
+    """Resolve a chat model for a request, with its badge name."""
     resolved = resolve_llm_config(cfg, allow_server_key=allow_server_key)
     log.debug("llm.chat_model", provider=resolved.provider.value, model=resolved.model)
     return ChatModel(model=_construct(resolved), model_name=resolved.model_name)

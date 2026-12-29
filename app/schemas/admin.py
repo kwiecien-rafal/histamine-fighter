@@ -57,19 +57,6 @@ class AdminMealRead(BaseModel):
     created_at: datetime
 
 
-def _ingredient_pair(item: object) -> tuple[str, str | None]:
-    """Pull a (name, category) pair from a raw edit ingredient for shared normalization."""
-    if isinstance(item, ProposedIngredient):
-        return item.name, item.category
-    if isinstance(item, dict):
-        name = item.get("name")
-        category = item.get("category")
-        return (name if isinstance(name, str) else ""), (
-            category if isinstance(category, str) else None
-        )
-    return "", None
-
-
 class MealEditFields(BaseModel):
     """The editable surface of a meal.
 
@@ -109,7 +96,9 @@ class MealEditFields(BaseModel):
     def _normalize_ingredients(cls, value: object) -> object:
         if not isinstance(value, list):
             return value
-        return normalize_ingredients(_ingredient_pair(item) for item in value)
+        return normalize_ingredients(
+            (item.name, item.category) for item in value if isinstance(item, ProposedIngredient)
+        )
 
     @field_validator("recipe", mode="before")
     @classmethod

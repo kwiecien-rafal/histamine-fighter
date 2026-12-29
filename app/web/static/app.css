@@ -207,10 +207,6 @@ a:hover {
   text-decoration: none;
 }
 
-.card__link:hover h3 {
-  text-decoration: underline;
-}
-
 .badge {
   display: inline-block;
   border: 1px solid var(--line);
@@ -507,8 +503,7 @@ details[open] summary {
   display: none;
 }
 
-.htmx-request .busy,
-.busy.htmx-request {
+.htmx-request .busy {
   display: inline;
 }
 

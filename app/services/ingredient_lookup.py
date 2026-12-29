@@ -10,21 +10,17 @@ result, so a single failure cannot abort a whole multi-ingredient assessment.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import structlog
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.enums import Compatibility, CompatibilityVerdict, HistamineMechanism, SafetyLevel
-from app.schemas.meal import ProposedIngredient
 from app.services.ingredient_service import (
     IngredientMatch,
     IngredientService,
     is_ambiguous,
 )
-
-if TYPE_CHECKING:
-    from app.agents.meal_verification import MealVerification
 
 log = structlog.get_logger(__name__)
 
@@ -226,15 +222,3 @@ async def lookup_ingredients(
                     results[index] = _unusable(ingredient, _LOOKUP_FAILED)
 
     return [result for result in results if result is not None]
-
-
-async def verify_submission(
-    service: IngredientService, ingredients: Sequence[ProposedIngredient]
-) -> "MealVerification":
-    """Re-derive a meal's safety from the index."""
-    from app.agents.meal_verification import verify_meal
-
-    lookups = await lookup_ingredients(
-        service, [(item.name, item.category) for item in ingredients]
-    )
-    return verify_meal(lookups)

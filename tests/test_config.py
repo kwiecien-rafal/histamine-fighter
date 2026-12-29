@@ -29,6 +29,13 @@ def test_blank_secret_falls_back_to_the_placeholder() -> None:
     assert Settings(_env_file=None, jwt_signing_key="   ").jwt_signing_key == DEV_JWT_SIGNING_KEY
 
 
+def test_blank_langfuse_keys_leave_tracing_off() -> None:
+    settings = Settings(_env_file=None, langfuse_public_key="", langfuse_secret_key=" ")
+
+    assert settings.langfuse_public_key is None
+    assert settings.langfuse_secret_key is None
+
+
 def test_public_deployment_rejects_the_dev_secret() -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, public_deployment=True)

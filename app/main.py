@@ -38,7 +38,7 @@ _SECURITY_HEADERS = {
 
 # Path prefixes whose errors must stay machine-readable. Everything else is a page a
 # browser asked for, so its 404 is rendered as one.
-_JSON_ERROR_PREFIXES = ("/admin/", "/static/")
+_JSON_ERROR_PREFIXES = ("/static/",)
 
 
 def _is_same_origin(request: Request, origin: str) -> bool:
@@ -100,7 +100,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Histamine Fighter", debug=settings.debug, lifespan=lifespan)
+    app = FastAPI(
+        title="Histamine Fighter", debug=settings.debug, lifespan=lifespan, openapi_url=None
+    )
 
     app.add_exception_handler(LLMConfigError, _domain_error_handler(400))
     app.add_exception_handler(LLMRejectedError, _domain_error_handler(400))

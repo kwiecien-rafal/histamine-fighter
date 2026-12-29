@@ -81,7 +81,6 @@ class _StubAgent:
     ) -> AdaptedDish:
         self.adapted_from = assessment
         self.adapted = AdaptedDish(
-            dish=assessment.dish,
             name="Courgette Pasta",
             outcome=RewriteOutcome.ADAPTED,
             explanation="Courgette carries the sauce.",

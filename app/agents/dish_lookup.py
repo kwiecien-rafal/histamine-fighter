@@ -26,12 +26,12 @@ a keep-list that would move a resolved level is ignored, so the verdict is the
 same with or without it. A swap the index flags is rejected. One it has no
 record of ships as a culinary suggestion the user re-vets by looking it up.
 
-User confirmation is what closes the enumeration gap the old tool-calling loop
-had: the index is authoritative for *scoring* ingredients, not for
-*enumerating* them, and a decomposition the model got wrong is now the user's
-to fix rather than silently trusted. One floor remains: a lookup that *errored*
-read nothing, so it is not evidence of safety — any errored lookup keeps the
-verdict at "depends" or worse.
+User confirmation is what closes the enumeration gap: the index is
+authoritative for *scoring* ingredients, not for *enumerating* them, and a
+decomposition the model got wrong is now the user's to fix rather than silently
+trusted. One floor remains: a lookup that *errored* read nothing, so it is not
+evidence of safety — any errored lookup keeps the verdict at "depends" or
+worse.
 """
 
 from dataclasses import dataclass, replace
@@ -55,7 +55,6 @@ from app.llm.errors import LLMInvocationError
 from app.llm.langchain_factory import ChatModel
 from app.schemas.meal import (
     MAX_ADVISORY_CHARS,
-    MAX_CONFIRMED_INGREDIENTS,
     MAX_DESCRIPTION_CHARS,
     MAX_INGREDIENT_CHARS,
     MAX_REASON_CHARS,
@@ -74,8 +73,8 @@ from app.schemas.meal import (
     IngredientChangeDraft,
     IngredientProposalResponse,
     ProposedIngredient,
-    ProposedIngredientDraft,
     ProposedIngredients,
+    normalize_ingredients,
 )
 from app.services.ingredient_lookup import (
     COMPATIBILITY_SAFETY,
@@ -213,22 +212,6 @@ def _format_candidates(lookups: list[LookupResult]) -> str:
 
 def _clipped(value: str, limit: int = MAX_INGREDIENT_CHARS) -> str:
     return value.strip()[:limit].rstrip()
-
-
-def _normalized(items: list[ProposedIngredientDraft]) -> list[ProposedIngredient]:
-    """Degrade the model's draft items into valid response items."""
-    kept: list[ProposedIngredient] = []
-    seen: set[str] = set()
-    for item in items:
-        name = _clipped(item.name)
-        if not name or name.casefold() in seen:
-            continue
-        seen.add(name.casefold())
-        category = _clipped(item.category) if item.category else ""
-        kept.append(ProposedIngredient(name=name, category=category or None))
-        if len(kept) == MAX_CONFIRMED_INGREDIENTS:
-            break
-    return kept
 
 
 def _ingredient_assessment(name: str, lookup: LookupResult) -> IngredientAssessment:
@@ -503,7 +486,9 @@ class DishLookupAgent(BaseAgent):
         log.debug("dish_lookup.propose_request", messages=loggable_messages(messages))
         proposal = await self._structured_invoke(ProposedIngredients, messages, step="propose")
         log.debug("dish_lookup.propose_reply", proposal=proposal.model_dump())
-        ingredients = _normalized(proposal.ingredients)
+        ingredients = normalize_ingredients(
+            (item.name, item.category) for item in proposal.ingredients
+        )
         # Either signal means unrecognized: the explicit flag, or a list that
         # normalized to nothing (a model ignoring the flag still returns junk-free).
         recognized = proposal.recognized and bool(ingredients)
@@ -828,7 +813,9 @@ class DishLookupAgent(BaseAgent):
         blocked: list[str] = []
         for attempt in range(_MAX_ADAPT_ROUNDS):
             draft = await self._draft_adaptation(dish, ingredients, assessment, feedback)
-            proposed = _normalized(draft.ingredients)
+            proposed = normalize_ingredients(
+                (item.name, item.category) for item in draft.ingredients
+            )
             if not proposed:
                 log.warning("dish_lookup.adapt_empty", attempt=attempt, model=self.model_name)
                 feedback, blocked = _NO_INGREDIENTS_FEEDBACK, []
@@ -911,7 +898,6 @@ class DishLookupAgent(BaseAgent):
             model=self.model_name,
         )
         return AdaptedDish(
-            dish=assessment.dish,
             name=assessment.dish,
             outcome=RewriteOutcome.ADAPTED,
             explanation=_clipped(draft.explanation, MAX_DESCRIPTION_CHARS),
@@ -929,7 +915,6 @@ class DishLookupAgent(BaseAgent):
     ) -> AdaptedDish:
         """The dish as it stands, when the index flags nothing avoid-level to replace."""
         return AdaptedDish(
-            dish=assessment.dish,
             name=assessment.dish,
             outcome=RewriteOutcome.UNCHANGED,
             explanation=assessment.explanation,
@@ -957,7 +942,6 @@ class DishLookupAgent(BaseAgent):
         else:
             explanation = "We could not put together a version of this dish that clears the index."
         return AdaptedDish(
-            dish=assessment.dish,
             name=assessment.dish,
             outcome=outcome,
             explanation=explanation,
